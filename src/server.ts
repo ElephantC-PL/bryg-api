@@ -2,10 +2,21 @@
 import Fastify from 'fastify';
 import { sql } from 'drizzle-orm';
 import { db, closeDb } from './db/index.js';
+import usersRoutes from './routes/users.js';
+import cors from '@fastify/cors';
 
 const app = Fastify({
   logger: true,
 });
+
+await app.register(cors, {
+  origin: true,
+});
+
+await app.register(usersRoutes, {
+  prefix: '/api/users',
+});
+
 
 // Sprawdzenie działania API
 app.get('/api/health', async () => {

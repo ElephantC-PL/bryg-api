@@ -9,6 +9,7 @@ import {
   time,
   uniqueIndex,
   check,
+  boolean,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
@@ -19,6 +20,39 @@ export const dayTypeEnum = pgEnum('day_type', [
   'weekend',
   'holiday',
   'special',
+]);
+
+// Typ zmiany
+export const shiftTypeEnum = pgEnum('shift_type', [
+  'a/b',
+  'a',
+  'b',
+  'n'  
+]);
+
+// Rodzaj paliwa
+export const fuelTypeEnum = pgEnum('fuel_type', [
+  'ON',
+  'ON Super',
+  'Electric',
+  'CNG'
+]);
+
+// Typ użytkownika
+export const userTypeEnum = pgEnum('user_type', [  
+  'driver'
+]);
+
+export const driverDayStatusEnum = pgEnum('driver_day_status', [
+  'brigade',
+  'reserve',
+  'day_off',
+]);
+
+export const dayOffTypeEnum = pgEnum('day_off_type', [
+  'day_off',
+  'vacation',
+  'sick_leave',
 ]);
 
 // Linie
@@ -37,26 +71,23 @@ export const brigades = pgTable('brigades', {
   schedulePdfUrl: text('schedule_pdf_url'),
   number: integer('number').notNull(),
   dayType: dayTypeEnum('day_type').notNull(),
-});
-
-// Zadania
-export const tasks = pgTable('tasks', {
-  id: serial('id').primaryKey(),
-  brigadeId: integer('brigade_id')
-    .notNull()
-    .references(() => brigades.id, { onDelete: 'cascade' }),
+  shiftType: shiftTypeEnum('shift_type').notNull(),
   startTime: time('start_time').notNull(),
   endTime: time('end_time').notNull(),
-  startStop: integer('start_stop')
-    .notNull()
+  changeTime: time('change_time'),
+  changeStop: integer('change_stop')   
     .references(() => stopVariants.id, { onDelete: 'restrict' }),
-  startDirection: integer('start_direction')
+  changeDirection: integer('change_direction')
     .references(() => stops.id, { onDelete: 'restrict' }),
-  endStop: integer('end_stop')
-    .notNull()
-    .references(() => stopVariants.id, { onDelete: 'restrict' }),
-  endDirection: integer('end_direction')
-    .references(() => stops.id, { onDelete: 'restrict' }),
+});
+
+// Pojazdy
+export const vehicles = pgTable('vehicles', {
+  id: serial('id').primaryKey(),
+  number: integer('number').notNull(),
+  model: varchar('model', { length: 100 }),
+  fuelType: fuelTypeEnum('fuel_type'),
+  separateHeatingTank: boolean('separate_heating_tank'),
 });
 
 // Przystanki
@@ -81,13 +112,18 @@ export const stopVariants = pgTable(
   ]
 );
 
-// Kierowcy
-export const drivers = pgTable('drivers', {
+// Użytkownicy
+export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   number: integer('number').notNull(),
   firstName: varchar('first_name', { length: 100 }),
   lastName: varchar('last_name', { length: 100 }),
-});
+  userType: userTypeEnum('user_type').notNull(),
+},
+(table) => [
+  uniqueIndex('users_number_idx')
+    .on(table.number),
+]);
 
 // Miesiące
 export const months = pgTable(
@@ -130,5 +166,108 @@ export const days = pgTable(
       'days_day_of_week_check',
       sql`${table.dayOfWeek} BETWEEN 1 AND 7`
     ),
+  ]
+);
+
+// Brygada w konkretnym dniu
+export const brigadeDays = pgTable(
+  'brigade_days',
+  {
+    id: serial('id').primaryKey(),
+
+    dayId: integer('day_id')
+      .notNull()
+      .references(() => days.id, { onDelete: 'cascade' }),
+
+    brigadeId: integer('brigade_id')
+      .notNull()
+      .references(() => brigades.id, { onDelete: 'restrict' }),
+
+    vehicleId: integer('vehicle_id')
+      .references(() => vehicles.id, { onDelete: 'set null' }),
+  },
+  (table) => [
+    uniqueIndex('brigade_days_day_id_brigade_id_idx')
+      .on(table.dayId, table.brigadeId),
+  ]
+);
+
+export const driverDays = pgTable(
+  'driver_days',
+  {
+    id: serial('id').primaryKey(),
+
+    dayId: integer('day_id')
+      .notNull()
+      .references(() => days.id, { onDelete: 'cascade' }),
+
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+
+    status: driverDayStatusEnum('status').notNull(),
+  },
+  (table) => [
+    uniqueIndex('driver_days_day_id_user_id_idx')
+      .on(table.dayId, table.userId),
+  ]
+);
+
+export const driverDayBrigades = pgTable(
+  'driver_day_brigades',
+  {
+    id: serial('id').primaryKey(),
+
+    driverDayId: integer('driver_day_id')
+      .notNull()
+      .references(() => driverDays.id, { onDelete: 'cascade' }),
+
+    brigadeDayId: integer('brigade_day_id')
+      .notNull()
+      .references(() => brigadeDays.id, { onDelete: 'cascade' }),
+
+    shiftType: shiftTypeEnum('shift_type').notNull(),
+  },
+  (table) => [
+    uniqueIndex('driver_day_brigades_driver_day_brigade_idx')
+      .on(table.driverDayId, table.brigadeDayId),
+
+    uniqueIndex('driver_day_brigades_brigade_shift_idx')
+      .on(table.brigadeDayId, table.shiftType),
+  ]
+);
+
+export const driverReserves = pgTable(
+  'driver_reserves',
+  {
+    id: serial('id').primaryKey(),
+
+    driverDayId: integer('driver_day_id')
+      .notNull()
+      .references(() => driverDays.id, { onDelete: 'cascade' }),
+
+    startTime: time('start_time').notNull(),
+    endTime: time('end_time').notNull(),
+  },
+  (table) => [
+    uniqueIndex('driver_reserves_driver_day_id_idx')
+      .on(table.driverDayId),
+  ]
+);
+
+export const driverDaysOff = pgTable(
+  'driver_days_off',
+  {
+    id: serial('id').primaryKey(),
+
+    driverDayId: integer('driver_day_id')
+      .notNull()
+      .references(() => driverDays.id, { onDelete: 'cascade' }),
+
+    type: dayOffTypeEnum('type').notNull(),
+  },
+  (table) => [
+    uniqueIndex('driver_days_off_driver_day_id_idx')
+      .on(table.driverDayId),
   ]
 );

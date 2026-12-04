@@ -29,6 +29,13 @@
       "when": 1796207585314,
       "tag": "0003_friendly_terrax",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796386858712,
+      "tag": "0004_boring_ironclad",
+      "breakpoints": true
     }
   ]
 }
