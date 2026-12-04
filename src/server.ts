@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import { sql } from 'drizzle-orm';
 import { db, closeDb } from './db/index.js';
 import usersRoutes from './routes/users.js';
+import daysRoutes from './routes/days.js';
 import cors from '@fastify/cors';
 
 const app = Fastify({
@@ -17,6 +18,9 @@ await app.register(usersRoutes, {
   prefix: '/api/users',
 });
 
+await app.register(daysRoutes, {
+  prefix: '/api/days',
+});
 
 // Sprawdzenie działania API
 app.get('/api/health', async () => {
