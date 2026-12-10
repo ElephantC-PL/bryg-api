@@ -24,10 +24,12 @@ export const dayTypeEnum = pgEnum('day_type', [
 
 // Typ zmiany
 export const shiftTypeEnum = pgEnum('shift_type', [
-  'a/b',
   'a',
   'b',
-  'n'  
+  'c',
+  'n',
+  'a/b',    
+  'a/b/c',
 ]);
 
 // Rodzaj paliwa
@@ -55,30 +57,70 @@ export const dayOffTypeEnum = pgEnum('day_off_type', [
   'sick_leave',
 ]);
 
+// Rodzaj linii
+export const lineTypeEnum = pgEnum('line_type', [
+  'tram',
+  'city_bus',
+  'suburban_bus',
+  'express_bus',
+  'night_bus',
+  'special',
+]);
+
 // Linie
 export const lines = pgTable('lines', {
   id: serial('id').primaryKey(),
   name: varchar('name', { length: 100 }).notNull(),
+  type: lineTypeEnum('type').notNull(),
   mapPdfUrl: text('map_pdf_url'),
 });
+
+export const brigadeChanges = pgTable(
+  'brigade_changes',
+  {
+    id: serial('id').primaryKey(),
+
+    brigadeId: integer('brigade_id')
+      .notNull()
+      .references(() => brigades.id, { onDelete: 'cascade' }),
+
+    changeNumber: integer('change_number').notNull(),
+
+    changeTime: time('change_time').notNull(),
+
+    changeStop: integer('change_stop')
+      .notNull()
+      .references(() => stopVariants.id, { onDelete: 'restrict' }),
+
+    changeDirection: integer('change_direction')
+      .references(() => stops.id, { onDelete: 'restrict' }),
+  },
+  (table) => [
+    uniqueIndex('brigade_changes_brigade_id_change_number_idx')
+      .on(table.brigadeId, table.changeNumber),
+
+    check(
+      'brigade_changes_change_number_check',
+      sql`${table.changeNumber} BETWEEN 1 AND 2`
+    ),
+  ]
+);
 
 // Brygady
 export const brigades = pgTable('brigades', {
   id: serial('id').primaryKey(),
+
   lineId: integer('line_id')
     .notNull()
     .references(() => lines.id, { onDelete: 'cascade' }),
+
   schedulePdfUrl: text('schedule_pdf_url'),
   number: integer('number').notNull(),
   dayType: dayTypeEnum('day_type').notNull(),
   shiftType: shiftTypeEnum('shift_type').notNull(),
+
   startTime: time('start_time').notNull(),
   endTime: time('end_time').notNull(),
-  changeTime: time('change_time'),
-  changeStop: integer('change_stop')   
-    .references(() => stopVariants.id, { onDelete: 'restrict' }),
-  changeDirection: integer('change_direction')
-    .references(() => stops.id, { onDelete: 'restrict' }),
 });
 
 // Pojazdy

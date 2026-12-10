@@ -1,0 +1,2 @@
+CREATE TYPE "public"."line_type" AS ENUM('tram', 'city_bus', 'suburban_bus', 'express_bus', 'night_bus', 'replacement_bus');--> statement-breakpoint
+ALTER TABLE "lines" ADD COLUMN "type" "line_type" NOT NULL;

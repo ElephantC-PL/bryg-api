@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { db, closeDb } from './db/index.js';
 import usersRoutes from './routes/users.js';
 import daysRoutes from './routes/days.js';
+import userScheduleRoutes from './routes/userSchedule.js';
 import cors from '@fastify/cors';
 
 const app = Fastify({
@@ -20,6 +21,10 @@ await app.register(usersRoutes, {
 
 await app.register(daysRoutes, {
   prefix: '/api/days',
+});
+
+await app.register(userScheduleRoutes, {
+  prefix: '/api/users',
 });
 
 // Sprawdzenie działania API
