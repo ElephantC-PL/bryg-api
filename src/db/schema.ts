@@ -27,9 +27,13 @@ export const shiftTypeEnum = pgEnum('shift_type', [
   'a',
   'b',
   'c',
-  'n',
-  'a/b',    
-  'a/b/c',
+  'n',  
+]);
+
+// Typ zmiany
+export const changeTypeEnum = pgEnum('change_type', [
+  'a/b',
+  'b/c',  
 ]);
 
 // Rodzaj paliwa
@@ -69,40 +73,13 @@ export const lineTypeEnum = pgEnum('line_type', [
 
 // Linie
 export const lines = pgTable('lines', {
-  id: serial('id').primaryKey(),
-  name: varchar('name', { length: 100 }).notNull(),
-  type: lineTypeEnum('type').notNull(),
-  mapPdfUrl: text('map_pdf_url'),
-});
-
-export const brigadeChanges = pgTable(
-  'brigade_changes',
-  {
     id: serial('id').primaryKey(),
-
-    brigadeId: integer('brigade_id')
-      .notNull()
-      .references(() => brigades.id, { onDelete: 'cascade' }),
-
-    changeNumber: integer('change_number').notNull(),
-
-    changeTime: time('change_time').notNull(),
-
-    changeStop: integer('change_stop')
-      .notNull()
-      .references(() => stopVariants.id, { onDelete: 'restrict' }),
-
-    changeDirection: integer('change_direction')
-      .references(() => stops.id, { onDelete: 'restrict' }),
+    name: varchar('name', { length: 100 }).notNull(),
+    type: lineTypeEnum('type').notNull(),
+    mapPdfUrl: text('map_pdf_url'),  
   },
   (table) => [
-    uniqueIndex('brigade_changes_brigade_id_change_number_idx')
-      .on(table.brigadeId, table.changeNumber),
-
-    check(
-      'brigade_changes_change_number_check',
-      sql`${table.changeNumber} BETWEEN 1 AND 2`
-    ),
+    uniqueIndex('lines_name_idx').on(table.name),
   ]
 );
 
@@ -110,17 +87,52 @@ export const brigadeChanges = pgTable(
 export const brigades = pgTable('brigades', {
   id: serial('id').primaryKey(),
 
+  number: integer('number').notNull(),
+
   lineId: integer('line_id')
     .notNull()
     .references(() => lines.id, { onDelete: 'cascade' }),
 
-  schedulePdfUrl: text('schedule_pdf_url'),
-  number: integer('number').notNull(),
   dayType: dayTypeEnum('day_type').notNull(),
-  shiftType: shiftTypeEnum('shift_type').notNull(),
+
+  schedulePdfUrl: text('schedule_pdf_url'),
+}, 
+(table) => [
+  uniqueIndex('brigades_line_day_number_idx')
+    .on(table.lineId, table.dayType, table.number),
+]);
+
+// Zadania w brygadach
+export const tasks = pgTable('tasks', {
+  id: serial('id').primaryKey(),
+
+  brigadeId: integer('brigade_id')
+    .notNull()
+    .references(() => brigades.id, { onDelete: 'cascade' }),
 
   startTime: time('start_time').notNull(),
+
   endTime: time('end_time').notNull(),
+
+  shiftType: shiftTypeEnum('shift_type').notNull(),
+});
+
+// Zmiany brygad
+export const brigadeChanges = pgTable('brigade_changes', {
+  id: serial('id').primaryKey(),
+
+  brigadeId: integer('brigade_id')
+    .notNull()
+    .references(() => brigades.id, { onDelete: 'cascade' }),
+
+  changeType: changeTypeEnum('change_type').notNull(),
+
+  changeStop: integer('change_stop')
+    .notNull()
+    .references(() => stopVariants.id, { onDelete: 'restrict' }),
+
+  changeDirection: integer('change_direction')
+    .references(() => stops.id, { onDelete: 'restrict' }),
 });
 
 // Pojazdy
@@ -130,7 +142,10 @@ export const vehicles = pgTable('vehicles', {
   model: varchar('model', { length: 100 }),
   fuelType: fuelTypeEnum('fuel_type'),
   separateHeatingTank: boolean('separate_heating_tank'),
-});
+}, 
+(table) => [
+  uniqueIndex('vehicles_number_idx').on(table.number),
+]);
 
 // Przystanki
 export const stops = pgTable('stops', {
@@ -211,105 +226,93 @@ export const days = pgTable(
   ]
 );
 
-// Brygada w konkretnym dniu
-export const brigadeDays = pgTable(
-  'brigade_days',
-  {
-    id: serial('id').primaryKey(),
+// Zadania w konkretnym dniu
+export const taskDays = pgTable('task_days', {
+  id: serial('id').primaryKey(),
 
-    dayId: integer('day_id')
-      .notNull()
-      .references(() => days.id, { onDelete: 'cascade' }),
+  dayId: integer('day_id')
+    .notNull()
+    .references(() => days.id, { onDelete: 'cascade' }),
 
-    brigadeId: integer('brigade_id')
-      .notNull()
-      .references(() => brigades.id, { onDelete: 'restrict' }),
+  taskId: integer('task_id')
+    .notNull()
+    .references(() => tasks.id, { onDelete: 'restrict' }),
 
-    vehicleId: integer('vehicle_id')
-      .references(() => vehicles.id, { onDelete: 'set null' }),
-  },
-  (table) => [
-    uniqueIndex('brigade_days_day_id_brigade_id_idx')
-      .on(table.dayId, table.brigadeId),
-  ]
-);
+  driverId: integer('driver_id')
+    .references(() => users.id, { onDelete: 'set null' }),
 
-export const driverDays = pgTable(
-  'driver_days',
-  {
-    id: serial('id').primaryKey(),
+  vehicleId: integer('vehicle_id')
+    .references(() => vehicles.id, { onDelete: 'set null' }),
+},
+(table) => [
+  uniqueIndex('task_days_day_id_task_id_idx')
+    .on(table.dayId, table.taskId),
+]);
 
-    dayId: integer('day_id')
-      .notNull()
-      .references(() => days.id, { onDelete: 'cascade' }),
+// Zmiany kierowców w konkretnym dniu
+export const changeDays = pgTable('change_days', {
+  id: serial('id').primaryKey(),
 
-    userId: integer('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'restrict' }),
+  dayId: integer('day_id')
+    .notNull()
+    .references(() => days.id, { onDelete: 'cascade' }),
 
-    status: driverDayStatusEnum('status').notNull(),
-  },
-  (table) => [
-    uniqueIndex('driver_days_day_id_user_id_idx')
-      .on(table.dayId, table.userId),
-  ]
-);
+  changeId: integer('change_id')
+    .notNull()
+    .references(() => brigadeChanges.id, { onDelete: 'restrict' }),
 
-export const driverDayBrigades = pgTable(
-  'driver_day_brigades',
-  {
-    id: serial('id').primaryKey(),
+  leavingDriverId: integer('leaving_driver_id')    
+    .references(() => users.id, { onDelete: 'restrict' }),
 
-    driverDayId: integer('driver_day_id')
-      .notNull()
-      .references(() => driverDays.id, { onDelete: 'cascade' }),
+  takingDriverId: integer('taking_driver_id')    
+    .references(() => users.id, { onDelete: 'restrict' }),
+},
+(table) => [
+  uniqueIndex('change_days_day_id_change_id_idx')
+    .on(table.dayId, table.changeId),
+]);
 
-    brigadeDayId: integer('brigade_day_id')
-      .notNull()
-      .references(() => brigadeDays.id, { onDelete: 'cascade' }),
-
-    shiftType: shiftTypeEnum('shift_type').notNull(),
-  },
-  (table) => [
-    uniqueIndex('driver_day_brigades_driver_day_brigade_idx')
-      .on(table.driverDayId, table.brigadeDayId),
-
-    uniqueIndex('driver_day_brigades_brigade_shift_idx')
-      .on(table.brigadeDayId, table.shiftType),
-  ]
-);
-
-export const driverReserves = pgTable(
-  'driver_reserves',
-  {
-    id: serial('id').primaryKey(),
-
-    driverDayId: integer('driver_day_id')
-      .notNull()
-      .references(() => driverDays.id, { onDelete: 'cascade' }),
-
-    startTime: time('start_time').notNull(),
-    endTime: time('end_time').notNull(),
-  },
-  (table) => [
-    uniqueIndex('driver_reserves_driver_day_id_idx')
-      .on(table.driverDayId),
-  ]
-);
-
+// Dni wolne kierowcy
 export const driverDaysOff = pgTable(
   'driver_days_off',
   {
     id: serial('id').primaryKey(),
 
-    driverDayId: integer('driver_day_id')
+    userId: integer('user_id')
       .notNull()
-      .references(() => driverDays.id, { onDelete: 'cascade' }),
+      .references(() => users.id, { onDelete: 'cascade' }),
+
+    dayId: integer('day_id')
+      .notNull()
+      .references(() => days.id, { onDelete: 'cascade' }),
 
     type: dayOffTypeEnum('type').notNull(),
   },
   (table) => [
-    uniqueIndex('driver_days_off_driver_day_id_idx')
-      .on(table.driverDayId),
+    uniqueIndex('driver_days_off_user_id_day_id_idx')
+      .on(table.userId, table.dayId),
+  ]
+);
+
+// Rezerwy kierowców w konkretnym dniu
+export const driverReserves = pgTable(
+  'driver_reserves',
+  {
+    id: serial('id').primaryKey(),
+
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+
+    dayId: integer('day_id')
+      .notNull()
+      .references(() => days.id, { onDelete: 'cascade' }),
+
+    startTime: time('start_time').notNull(),
+    endTime: time('end_time').notNull(),
+  },
+  (table) => [
+    uniqueIndex('driver_reserves_user_id_day_id_idx')
+      .on(table.userId, table.dayId),
   ]
 );

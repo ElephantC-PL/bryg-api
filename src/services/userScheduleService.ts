@@ -3,6 +3,7 @@ import {
   and,
   eq,
   inArray,
+  or,
   asc,
 } from 'drizzle-orm';
 
@@ -12,13 +13,13 @@ import {
   users,
   months,
   days,
-  driverDays,
-  driverDayBrigades,
-  driverReserves,
   driverDaysOff,
-  brigadeDays,
+  driverReserves,
+  taskDays,
+  tasks,
   brigades,
   brigadeChanges,
+  changeDays,
   lines,
   vehicles,
   stopVariants,
@@ -30,7 +31,7 @@ export async function getUserSchedule(
   monthNumber: number,
   year: number,
 ) {
-  // 1. Pobranie kierowcy
+  // 1. Pobranie kierowcy po numerze służbowym
   const [user] = await db
     .select({
       id: users.id,
@@ -47,7 +48,7 @@ export async function getUserSchedule(
     return null;
   }
 
-  // 2. Pobranie kalendarza wybranego miesiąca
+  // 2. Pobranie miesiąca
   const [month] = await db
     .select({
       id: months.id,
@@ -72,6 +73,7 @@ export async function getUserSchedule(
     };
   }
 
+  // 3. Wszystkie dni miesiąca
   const calendarDays = await db
     .select({
       id: days.id,
@@ -81,7 +83,7 @@ export async function getUserSchedule(
     })
     .from(days)
     .where(eq(days.monthId, month.id))
-    .orderBy(days.day);
+    .orderBy(asc(days.day));
 
   if (calendarDays.length === 0) {
     return {
@@ -92,245 +94,296 @@ export async function getUserSchedule(
     };
   }
 
-  const calendarDayIds = calendarDays.map((day) => day.id);
+  const dayIds = calendarDays.map((day) => day.id);
 
-  // 3. Pobranie statusów kierowcy dla wszystkich dni miesiąca
-  const assignments = await db
+  // 4. Dni wolne kierowcy
+  const daysOff = await db
     .select({
-      id: driverDays.id,
-      dayId: driverDays.dayId,
-      status: driverDays.status,
+      id: driverDaysOff.id,
+      dayId: driverDaysOff.dayId,
+      type: driverDaysOff.type,
     })
-    .from(driverDays)
+    .from(driverDaysOff)
     .where(
       and(
-        eq(driverDays.userId, user.id),
-        inArray(driverDays.dayId, calendarDayIds),
+        eq(driverDaysOff.userId, user.id),
+        inArray(driverDaysOff.dayId, dayIds),
       ),
     );
 
-  const assignmentIds = assignments.map((item) => item.id);
-
-  const assignmentByDay = new Map(
-    assignments.map((item) => [item.dayId, item]),
+  const dayOffByDay = new Map(
+    daysOff.map((item) => [item.dayId, item]),
   );
 
-  // 4. Pobranie rezerw
-  const reserves = assignmentIds.length > 0
-    ? await db
-        .select({
-          driverDayId: driverReserves.driverDayId,
-          startTime: driverReserves.startTime,
-          endTime: driverReserves.endTime,
-        })
-        .from(driverReserves)
-        .where(inArray(driverReserves.driverDayId, assignmentIds))
-    : [];
+  // 5. Rezerwy kierowcy
+  const reserves = await db
+    .select({
+      id: driverReserves.id,
+      dayId: driverReserves.dayId,
+      startTime: driverReserves.startTime,
+      endTime: driverReserves.endTime,
+    })
+    .from(driverReserves)
+    .where(
+      and(
+        eq(driverReserves.userId, user.id),
+        inArray(driverReserves.dayId, dayIds),
+      ),
+    );
 
-  const reserveByAssignment = new Map(
-    reserves.map((reserve) => [reserve.driverDayId, reserve]),
+  const reserveByDay = new Map(
+    reserves.map((item) => [item.dayId, item]),
   );
 
-  // 5. Pobranie wolnego
-  const daysOff = assignmentIds.length > 0
-    ? await db
-        .select({
-          driverDayId: driverDaysOff.driverDayId,
-          type: driverDaysOff.type,
-        })
-        .from(driverDaysOff)
-        .where(inArray(driverDaysOff.driverDayId, assignmentIds))
-    : [];
+  // 6. Zadania kierowcy wraz z brygadą, linią,
+  //    pojazdem i zmianami przypisanymi do brygady
+  const taskRows = await db
+    .select({
+      taskDayId: taskDays.id,
+      dayId: taskDays.dayId,
 
-  const dayOffByAssignment = new Map(
-    daysOff.map((dayOff) => [dayOff.driverDayId, dayOff]),
-  );
+      taskId: tasks.id,
+      taskStartTime: tasks.startTime,
+      taskEndTime: tasks.endTime,
+      taskShiftType: tasks.shiftType,
 
-  // 6. Pobranie brygad, zmian, linii, pojazdów i przystanków
-  const brigadeAssignments = assignmentIds.length > 0
-    ? await db
-        .select({
-          driverDayId: driverDayBrigades.driverDayId,
-          shiftType: driverDayBrigades.shiftType,
+      brigadeId: brigades.id,
+      brigadeNumber: brigades.number,
+      brigadeDayType: brigades.dayType,
+      schedulePdfUrl: brigades.schedulePdfUrl,
 
-          brigadeDayId: brigadeDays.id,
-          brigadeNumber: brigades.number,
-          brigadeDayType: brigades.dayType,
-          brigadeShiftType: brigades.shiftType,
-          startTime: brigades.startTime,
-          endTime: brigades.endTime,
+      lineId: lines.id,
+      lineName: lines.name,
+      lineType: lines.type,
 
-          lineId: lines.id,
-          lineName: lines.name,
-          lineType: lines.type,
+      vehicleId: vehicles.id,
+      vehicleNumber: vehicles.number,
+      vehicleModel: vehicles.model,
+      fuelType: vehicles.fuelType,
+      separateHeatingTank: vehicles.separateHeatingTank,
 
-          schedulePdfUrl: brigades.schedulePdfUrl,
+      changeId: brigadeChanges.id,
+      changeType: brigadeChanges.changeType,
 
-          vehicleId: vehicles.id,
-          vehicleNumber: vehicles.number,
-          vehicleModel: vehicles.model,
-          fuelType: vehicles.fuelType,
-          separateHeatingTank: vehicles.separateHeatingTank,
+      changeStopVariantId: stopVariants.id,
+      changeStopVariantName: stopVariants.name,
+      changeStopId: stops.id,
+      changeStopName: stops.name,
+    })
+    .from(taskDays)
+    .innerJoin(
+      tasks,
+      eq(taskDays.taskId, tasks.id),
+    )
+    .innerJoin(
+      brigades,
+      eq(tasks.brigadeId, brigades.id),
+    )
+    .innerJoin(
+      lines,
+      eq(brigades.lineId, lines.id),
+    )
+    .leftJoin(
+      vehicles,
+      eq(taskDays.vehicleId, vehicles.id),
+    )
+    .leftJoin(
+      brigadeChanges,
+      eq(brigades.id, brigadeChanges.brigadeId),
+    )
+    .leftJoin(
+      stopVariants,
+      eq(brigadeChanges.changeStop, stopVariants.id),
+    )
+    .leftJoin(
+      stops,
+      eq(stopVariants.stopId, stops.id),
+    )
+    .where(
+      and(
+        eq(taskDays.driverId, user.id),
+        inArray(taskDays.dayId, dayIds),
+      ),
+    )
+    .orderBy(
+      asc(taskDays.dayId),
+      asc(tasks.startTime),
+    );
 
-          changeId: brigadeChanges.id,
-          changeNumber: brigadeChanges.changeNumber,
-          changeTime: brigadeChanges.changeTime,
-
-          changeStopId: stopVariants.id,
-          changeStopName: stopVariants.name,
-
-          changeDirectionId: stops.id,
-          changeDirectionName: stops.name,
-        })
-        .from(driverDayBrigades)
-        .innerJoin(
-          brigadeDays,
-          eq(driverDayBrigades.brigadeDayId, brigadeDays.id),
-        )
-        .innerJoin(
-          brigades,
-          eq(brigadeDays.brigadeId, brigades.id),
-        )
-        .innerJoin(
-          lines,
-          eq(brigades.lineId, lines.id),
-        )
-        .leftJoin(
-          vehicles,
-          eq(brigadeDays.vehicleId, vehicles.id),
-        )
-        .leftJoin(
-          brigadeChanges,
-          eq(brigades.id, brigadeChanges.brigadeId),
-        )
-        .leftJoin(
-          stopVariants,
-          eq(brigadeChanges.changeStop, stopVariants.id),
-        )
-        .leftJoin(
-          stops,
-          eq(brigadeChanges.changeDirection, stops.id),
-        )
-        .where(inArray(driverDayBrigades.driverDayId, assignmentIds))
-        .orderBy(asc(brigadeChanges.changeNumber))
-    : [];
-
-  // Grupowanie brygad według wpisu kierowcy i dnia brygady.
-  // Dzięki temu dwie zmiany tej samej brygady nie powodują
-  // zwrócenia tej brygady dwukrotnie.
-  const brigadesByAssignment = new Map<
+  // Grupowanie zadań według dnia i task_day
+  const tasksByDay = new Map<
     number,
-    Map<number, (typeof brigadeAssignments)[number][]>
+    Map<number, (typeof taskRows)[number][]>
   >();
 
-  for (const brigade of brigadeAssignments) {
-    let brigadesByDay = brigadesByAssignment.get(brigade.driverDayId);
+  for (const row of taskRows) {
+    let tasksByTaskDay = tasksByDay.get(row.dayId);
 
-    if (!brigadesByDay) {
-      brigadesByDay = new Map();
-      brigadesByAssignment.set(brigade.driverDayId, brigadesByDay);
+    if (!tasksByTaskDay) {
+      tasksByTaskDay = new Map();
+      tasksByDay.set(row.dayId, tasksByTaskDay);
     }
 
-    const current = brigadesByDay.get(brigade.brigadeDayId) ?? [];
+    const currentRows = tasksByTaskDay.get(row.taskDayId) ?? [];
 
-    current.push(brigade);
-    brigadesByDay.set(brigade.brigadeDayId, current);
+    currentRows.push(row);
+    tasksByTaskDay.set(row.taskDayId, currentRows);
   }
 
-  // 7. Składanie kompletnej odpowiedzi
+  // 7. Zmiany przypisane do kierowcy:
+  //    zarówno jako kierowca odchodzący, jak i przejmujący
+  
+const changeRows = await db
+  .select({
+    dayId: changeDays.dayId,
+    changeId: changeDays.changeId,
+    leavingDriverId: changeDays.leavingDriverId,
+    takingDriverId: changeDays.takingDriverId,
+  })
+  .from(changeDays)
+  .where(
+    and(
+      inArray(changeDays.dayId, dayIds),
+      or(
+        eq(changeDays.leavingDriverId, user.id),
+        eq(changeDays.takingDriverId, user.id),
+      ),
+    ),
+  );
+
+// Indeksowanie po dniu i ID definicji zmiany
+const changeByDayAndId = new Map(
+  changeRows.map((item) => [
+    `${item.dayId}:${item.changeId}`,
+    item,
+  ]),
+);
+
+
+  const changesByDay = new Map<
+    number,
+    (typeof changeRows)[number][]
+  >();
+
+  for (const row of changeRows) {
+    const current = changesByDay.get(row.dayId) ?? [];
+    current.push(row);
+    changesByDay.set(row.dayId, current);
+  }
+
+  // 8. Składanie odpowiedzi
   return {
     user,
     month: monthNumber,
     year,
 
     days: calendarDays.map((calendarDay) => {
-      const assignment = assignmentByDay.get(calendarDay.id);
+      const dayTasks = [
+        ...(tasksByDay.get(calendarDay.id)?.values() ?? []),
+      ];
 
-      const reserve = assignment
-        ? reserveByAssignment.get(assignment.id)
-        : undefined;
-
-      const dayOff = assignment
-        ? dayOffByAssignment.get(assignment.id)
-        : undefined;
-
-      const assignedBrigades = assignment
-        ? [
-            ...(brigadesByAssignment.get(assignment.id)?.values() ?? []),
-          ]
-        : [];
+      const dayChanges = changesByDay.get(calendarDay.id) ?? [];
 
       return {
+        id: calendarDay.id,
         day: calendarDay.day,
         dayOfWeek: calendarDay.dayOfWeek,
-
-        // Typ dnia z enuma day_type
         dayType: calendarDay.dayType,
 
-        status: assignment?.status ?? null,
+        dayOff: (() => {
+          const item = dayOffByDay.get(calendarDay.id);
 
-        reserve: reserve
-          ? {
-              startTime: reserve.startTime,
-              endTime: reserve.endTime,
-            }
-          : null,
+          return item
+            ? {
+                id: item.id,
+                type: item.type,
+              }
+            : null;
+        })(),
 
-        dayOffType: dayOff?.type ?? null,
+        reserve: (() => {
+          const item = reserveByDay.get(calendarDay.id);
 
-        brigades: assignedBrigades.map((brigadeRows) => {
-          const brigade = brigadeRows[0];
+          return item
+            ? {
+                id: item.id,
+                startTime: item.startTime,
+                endTime: item.endTime,
+              }
+            : null;
+        })(),
+
+        tasks: dayTasks.map((taskRowsForDay) => {
+          const task = taskRowsForDay[0];
 
           return {
-            brigadeDayId: brigade.brigadeDayId,
-            brigadeNumber: brigade.brigadeNumber,
-            shiftType: brigade.shiftType,
+            taskDayId: task.taskDayId,
 
-            line: {
-              id: brigade.lineId,
-              name: brigade.lineName,
-              type: brigade.lineType,
+            task: {
+              id: task.taskId,
+              startTime: task.taskStartTime,
+              endTime: task.taskEndTime,
+              shiftType: task.taskShiftType,
             },
 
-            schedulePdfUrl: brigade.schedulePdfUrl,
+            brigade: {
+              id: task.brigadeId,
+              number: task.brigadeNumber,
+              dayType: task.brigadeDayType,
+              schedulePdfUrl: task.schedulePdfUrl,
+            },
 
-            startTime: brigade.startTime,
-            endTime: brigade.endTime,
+            line: {
+              id: task.lineId,
+              name: task.lineName,
+              type: task.lineType,
+            },
 
-            // Jedna lub dwie zmiany brygady
-            changes: brigadeRows
-              .filter((change) => change.changeId !== null)
-              .map((change) => ({
-                id: change.changeId,
-                number: change.changeNumber,
-                time: change.changeTime,
-
-                stop: change.changeStopId !== null
-                  ? {
-                      id: change.changeStopId,
-                      name: change.changeStopName,
-                    }
-                  : null,
-
-                direction: change.changeDirectionId !== null
-                  ? {
-                      id: change.changeDirectionId,
-                      name: change.changeDirectionName,
-                    }
-                  : null,
-              })),
-
-            vehicle: brigade.vehicleId !== null
+            vehicle: task.vehicleId !== null
               ? {
-                  id: brigade.vehicleId,
-                  number: brigade.vehicleNumber,
-                  model: brigade.vehicleModel,
-                  fuelType: brigade.fuelType,
-                  separateHeatingTank: brigade.separateHeatingTank,
+                  id: task.vehicleId,
+                  number: task.vehicleNumber,
+                  model: task.vehicleModel,
+                  fuelType: task.fuelType,
+                  separateHeatingTank: task.separateHeatingTank,
                 }
               : null,
+
+         
+            changes: taskRowsForDay
+            .filter((item) => item.changeId !== null)
+            .map((item) => {
+                const changeDay = changeByDayAndId.get(
+                `${calendarDay.id}:${item.changeId}`,
+                );
+
+                return {
+                change: {
+                    id: item.changeId,
+                    type: item.changeType,
+
+                    stopVariant: item.changeStopVariantId !== null
+                    ? {
+                        id: item.changeStopVariantId,
+                        name: item.changeStopVariantName,
+                        }
+                    : null,
+
+                    stop: item.changeStopId !== null
+                    ? {
+                        id: item.changeStopId,
+                        name: item.changeStopName,
+                        }
+                    : null,
+                },
+
+                leavingDriverId: changeDay?.leavingDriverId ?? null,
+                takingDriverId: changeDay?.takingDriverId ?? null,
+                };
+            }),
+
           };
-        }),
+        }),     
       };
     }),
   };

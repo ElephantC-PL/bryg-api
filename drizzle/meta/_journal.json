@@ -5,57 +5,15 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796154245843,
-      "tag": "0000_third_newton_destine",
+      "when": 1796921374214,
+      "tag": "0000_init",
       "breakpoints": true
     },
     {
       "idx": 1,
       "version": "7",
-      "when": 1796155030493,
-      "tag": "0001_optimal_william_stryker",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1796207242305,
-      "tag": "0002_red_revanche",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1796207585314,
-      "tag": "0003_friendly_terrax",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1796386858712,
-      "tag": "0004_boring_ironclad",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1796535282914,
-      "tag": "0005_clumsy_george_stacy",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1796538858204,
-      "tag": "0006_hard_boomer",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1796542751524,
-      "tag": "0007_stiff_multiple_man",
+      "when": 1796921862355,
+      "tag": "0001_add_constraints",
       "breakpoints": true
     }
   ]
