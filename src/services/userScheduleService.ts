@@ -7,6 +7,8 @@ import {
   asc,
 } from 'drizzle-orm';
 
+import { alias } from 'drizzle-orm/pg-core';
+
 import { db } from '../db/index.js';
 
 import {
@@ -230,34 +232,54 @@ export async function getUserSchedule(
     tasksByTaskDay.set(row.taskDayId, currentRows);
   }
 
-  // 7. Zmiany przypisane do kierowcy:
-  //    zarówno jako kierowca odchodzący, jak i przejmujący
-  
-const changeRows = await db
-  .select({
-    dayId: changeDays.dayId,
-    changeId: changeDays.changeId,
-    leavingDriverId: changeDays.leavingDriverId,
-    takingDriverId: changeDays.takingDriverId,
-  })
-  .from(changeDays)
-  .where(
-    and(
-      inArray(changeDays.dayId, dayIds),
-      or(
-        eq(changeDays.leavingDriverId, user.id),
-        eq(changeDays.takingDriverId, user.id),
-      ),
-    ),
-  );
+  // 7. Zmiany przypisane do kierowcy:  
+    const leavingDriver = alias(users, 'leaving_driver');
+    const takingDriver = alias(users, 'taking_driver');
 
-// Indeksowanie po dniu i ID definicji zmiany
-const changeByDayAndId = new Map(
-  changeRows.map((item) => [
-    `${item.dayId}:${item.changeId}`,
-    item,
-  ]),
-);
+    const changeRows = await db
+    .select({
+        dayId: changeDays.dayId,
+        changeId: changeDays.changeId,
+
+        leavingDriver: {
+        id: leavingDriver.id,
+        number: leavingDriver.number,
+        firstName: leavingDriver.firstName,
+        lastName: leavingDriver.lastName,
+        },
+
+        takingDriver: {
+        id: takingDriver.id,
+        number: takingDriver.number,
+        firstName: takingDriver.firstName,
+        lastName: takingDriver.lastName,
+        },
+    })
+    .from(changeDays)
+    .leftJoin(
+        leavingDriver,
+        eq(changeDays.leavingDriverId, leavingDriver.id),
+    )
+    .leftJoin(
+        takingDriver,
+        eq(changeDays.takingDriverId, takingDriver.id),
+    )
+    .where(
+        and(
+        inArray(changeDays.dayId, dayIds),
+        or(
+            eq(changeDays.leavingDriverId, user.id),
+            eq(changeDays.takingDriverId, user.id),
+        ),
+        ),
+    );
+
+    const changeByDayAndId = new Map(
+    changeRows.map((item) => [
+        `${item.dayId}:${item.changeId}`,
+        item,
+    ]),
+    );
 
 
   const changesByDay = new Map<
@@ -347,15 +369,22 @@ const changeByDayAndId = new Map(
                   fuelType: task.fuelType,
                   separateHeatingTank: task.separateHeatingTank,
                 }
-              : null,
+              : null,         
 
-         
-            changes: taskRowsForDay
+             changes: taskRowsForDay
             .filter((item) => item.changeId !== null)
             .map((item) => {
                 const changeDay = changeByDayAndId.get(
                 `${calendarDay.id}:${item.changeId}`,
                 );
+
+                const isFirstPart =
+                (item.taskShiftType === 'a' && item.changeType === 'a/b') ||
+                (item.taskShiftType === 'b' && item.changeType === 'b/c');
+
+                const driver = isFirstPart
+                ? changeDay?.takingDriver
+                : changeDay?.leavingDriver;
 
                 return {
                 change: {
@@ -377,8 +406,13 @@ const changeByDayAndId = new Map(
                     : null,
                 },
 
-                leavingDriverId: changeDay?.leavingDriverId ?? null,
-                takingDriverId: changeDay?.takingDriverId ?? null,
+                driver: driver?.id
+                    ? {
+                        number: driver.number,
+                        firstName: driver.firstName,
+                        lastName: driver.lastName,
+                    }
+                    : null,
                 };
             }),
 
