@@ -243,6 +243,8 @@ export const taskDays = pgTable('task_days', {
 
   vehicleId: integer('vehicle_id')
     .references(() => vehicles.id, { onDelete: 'set null' }),
+
+  isModified: boolean('is_modified').notNull().default(false),
 },
 (table) => [
   uniqueIndex('task_days_day_id_task_id_idx')
@@ -266,6 +268,14 @@ export const changeDays = pgTable('change_days', {
 
   takingDriverId: integer('taking_driver_id')    
     .references(() => users.id, { onDelete: 'restrict' }),
+
+  leavingDriverIsModified: boolean('leaving_driver_is_modified')
+    .notNull()
+    .default(false),
+
+  takingDriverIsModified: boolean('taking_driver_is_modified')
+    .notNull()
+    .default(false),
 },
 (table) => [
   uniqueIndex('change_days_day_id_change_id_idx')
@@ -287,6 +297,7 @@ export const driverDaysOff = pgTable(
       .references(() => days.id, { onDelete: 'cascade' }),
 
     type: dayOffTypeEnum('type').notNull(),
+    isModified: boolean('is_modified').notNull().default(false),
   },
   (table) => [
     uniqueIndex('driver_days_off_user_id_day_id_idx')
@@ -310,6 +321,8 @@ export const driverReserves = pgTable(
 
     startTime: time('start_time').notNull(),
     endTime: time('end_time').notNull(),
+    shiftType: shiftTypeEnum('shift_type'),
+    isModified: boolean('is_modified').notNull().default(false),
   },
   (table) => [
     uniqueIndex('driver_reserves_user_id_day_id_idx')

@@ -104,6 +104,7 @@ export async function getUserSchedule(
       id: driverDaysOff.id,
       dayId: driverDaysOff.dayId,
       type: driverDaysOff.type,
+      isModified: driverDaysOff.isModified,
     })
     .from(driverDaysOff)
     .where(
@@ -124,6 +125,8 @@ export async function getUserSchedule(
       dayId: driverReserves.dayId,
       startTime: driverReserves.startTime,
       endTime: driverReserves.endTime,
+      shiftType: driverReserves.shiftType,
+      isModified: driverReserves.isModified,
     })
     .from(driverReserves)
     .where(
@@ -138,11 +141,12 @@ export async function getUserSchedule(
   );
 
   // 6. Zadania kierowcy wraz z brygadą, linią,
-  //    pojazdem i zmianami przypisanymi do brygady
+  // pojazdem i zmianami przypisanymi do brygady
   const taskRows = await db
     .select({
       taskDayId: taskDays.id,
       dayId: taskDays.dayId,
+      taskDayIsModified: taskDays.isModified,
 
       taskId: tasks.id,
       taskStartTime: tasks.startTime,
@@ -157,6 +161,7 @@ export async function getUserSchedule(
       lineId: lines.id,
       lineName: lines.name,
       lineType: lines.type,
+      lineMapPdfUrl: lines.mapPdfUrl,
 
       vehicleId: vehicles.id,
       vehicleNumber: vehicles.number,
@@ -232,66 +237,57 @@ export async function getUserSchedule(
     tasksByTaskDay.set(row.taskDayId, currentRows);
   }
 
-  // 7. Zmiany przypisane do kierowcy:  
-    const leavingDriver = alias(users, 'leaving_driver');
-    const takingDriver = alias(users, 'taking_driver');
+  // 7. Zmiany przypisane do kierowcy
+  const leavingDriver = alias(users, 'leaving_driver');
+  const takingDriver = alias(users, 'taking_driver');
 
-    const changeRows = await db
+  const changeRows = await db
     .select({
-        dayId: changeDays.dayId,
-        changeId: changeDays.changeId,
+      dayId: changeDays.dayId,
+      changeId: changeDays.changeId,
 
-        leavingDriver: {
+      leavingDriverIsModified: changeDays.leavingDriverIsModified,
+      takingDriverIsModified: changeDays.takingDriverIsModified,
+
+      leavingDriver: {
         id: leavingDriver.id,
         number: leavingDriver.number,
         firstName: leavingDriver.firstName,
         lastName: leavingDriver.lastName,
-        },
+      },
 
-        takingDriver: {
+      takingDriver: {
         id: takingDriver.id,
         number: takingDriver.number,
         firstName: takingDriver.firstName,
         lastName: takingDriver.lastName,
-        },
+      },
     })
     .from(changeDays)
     .leftJoin(
-        leavingDriver,
-        eq(changeDays.leavingDriverId, leavingDriver.id),
+      leavingDriver,
+      eq(changeDays.leavingDriverId, leavingDriver.id),
     )
     .leftJoin(
-        takingDriver,
-        eq(changeDays.takingDriverId, takingDriver.id),
+      takingDriver,
+      eq(changeDays.takingDriverId, takingDriver.id),
     )
     .where(
-        and(
+      and(
         inArray(changeDays.dayId, dayIds),
         or(
-            eq(changeDays.leavingDriverId, user.id),
-            eq(changeDays.takingDriverId, user.id),
+          eq(changeDays.leavingDriverId, user.id),
+          eq(changeDays.takingDriverId, user.id),
         ),
-        ),
+      ),
     );
 
-    const changeByDayAndId = new Map(
+  const changeByDayAndId = new Map(
     changeRows.map((item) => [
-        `${item.dayId}:${item.changeId}`,
-        item,
+      `${item.dayId}:${item.changeId}`,
+      item,
     ]),
-    );
-
-
-  const changesByDay = new Map<
-    number,
-    (typeof changeRows)[number][]
-  >();
-
-  for (const row of changeRows) {
-    const current = changesByDay.get(row.dayId) ?? [];
-    current.push(row);
-    changesByDay.set(row.dayId, current);
-  }
+  );
 
   // 8. Składanie odpowiedzi
   return {
@@ -304,14 +300,13 @@ export async function getUserSchedule(
         ...(tasksByDay.get(calendarDay.id)?.values() ?? []),
       ];
 
-      const dayChanges = changesByDay.get(calendarDay.id) ?? [];
-
       return {
         id: calendarDay.id,
         day: calendarDay.day,
         dayOfWeek: calendarDay.dayOfWeek,
         dayType: calendarDay.dayType,
 
+        // Dzień wolny
         dayOff: (() => {
           const item = dayOffByDay.get(calendarDay.id);
 
@@ -319,10 +314,12 @@ export async function getUserSchedule(
             ? {
                 id: item.id,
                 type: item.type,
+                isModified: item.isModified,
               }
             : null;
         })(),
 
+        // Rezerwa
         reserve: (() => {
           const item = reserveByDay.get(calendarDay.id);
 
@@ -331,15 +328,19 @@ export async function getUserSchedule(
                 id: item.id,
                 startTime: item.startTime,
                 endTime: item.endTime,
+                shiftType: item.shiftType,
+                isModified: item.isModified,
               }
             : null;
         })(),
 
+        // Zadania
         tasks: dayTasks.map((taskRowsForDay) => {
           const task = taskRowsForDay[0];
 
           return {
             taskDayId: task.taskDayId,
+            isModified: task.taskDayIsModified,
 
             task: {
               id: task.taskId,
@@ -359,6 +360,7 @@ export async function getUserSchedule(
               id: task.lineId,
               name: task.lineName,
               type: task.lineType,
+              mapPdfUrl: task.lineMapPdfUrl,
             },
 
             vehicle: task.vehicleId !== null
@@ -369,55 +371,80 @@ export async function getUserSchedule(
                   fuelType: task.fuelType,
                   separateHeatingTank: task.separateHeatingTank,
                 }
-              : null,         
+              : null,
 
-             changes: taskRowsForDay
-            .filter((item) => item.changeId !== null)
-            .map((item) => {
+            // Zmiany
+            changes: taskRowsForDay
+              .filter((item) => item.changeId !== null)
+              .map((item) => {
                 const changeDay = changeByDayAndId.get(
-                `${calendarDay.id}:${item.changeId}`,
+                  `${calendarDay.id}:${item.changeId}`,
                 );
 
-                const isFirstPart =
-                (item.taskShiftType === 'a' && item.changeType === 'a/b') ||
-                (item.taskShiftType === 'b' && item.changeType === 'b/c');
+                // Wybór kierowcy i jego flagi
+                let driver: (typeof changeRows)[number]['takingDriver'] | null = null;
+                let driverIsModified = false;
 
-                const driver = isFirstPart
-                ? changeDay?.takingDriver
-                : changeDay?.leavingDriver;
+                if (changeDay) {
+                  if (
+                    item.changeType === 'a/b' &&
+                    item.taskShiftType === 'a'
+                  ) {
+                    driver = changeDay.takingDriver;
+                    driverIsModified = changeDay.takingDriverIsModified;
+                  } else if (
+                    item.changeType === 'a/b' &&
+                    item.taskShiftType === 'b'
+                  ) {
+                    driver = changeDay.leavingDriver;
+                    driverIsModified = changeDay.leavingDriverIsModified;
+                  } else if (
+                    item.changeType === 'b/c' &&
+                    item.taskShiftType === 'b'
+                  ) {
+                    driver = changeDay.takingDriver;
+                    driverIsModified = changeDay.takingDriverIsModified;
+                  } else if (
+                    item.changeType === 'b/c' &&
+                    item.taskShiftType === 'c'
+                  ) {
+                    driver = changeDay.leavingDriver;
+                    driverIsModified = changeDay.leavingDriverIsModified;
+                  }
+                }
 
                 return {
-                change: {
+                  change: {
                     id: item.changeId,
                     type: item.changeType,
 
                     stopVariant: item.changeStopVariantId !== null
-                    ? {
-                        id: item.changeStopVariantId,
-                        name: item.changeStopVariantName,
+                      ? {
+                          id: item.changeStopVariantId,
+                          name: item.changeStopVariantName,
                         }
-                    : null,
+                      : null,
 
                     stop: item.changeStopId !== null
-                    ? {
-                        id: item.changeStopId,
-                        name: item.changeStopName,
+                      ? {
+                          id: item.changeStopId,
+                          name: item.changeStopName,
                         }
-                    : null,
-                },
+                      : null,
+                  },
 
-                driver: driver?.id
+                  driver: driver?.id
                     ? {
                         number: driver.number,
                         firstName: driver.firstName,
                         lastName: driver.lastName,
-                    }
+                        isModified: driverIsModified,
+                      }
                     : null,
                 };
-            }),
-
+              }),
           };
-        }),     
+        }),
       };
     }),
   };

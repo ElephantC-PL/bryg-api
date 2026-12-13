@@ -117,6 +117,10 @@ INSERT INTO lines (name, type) VALUES
 ('ZT5', 'special'),
 ('GAM', 'special');
 
+UPDATE lines
+SET map_pdf_url = 'https://brygady.mzk-torun.pl/plany_kursow/mapki/linia10_listopad2024.pdf'
+WHERE id = 9;
+
 ## dodawanie przystanku i wersji przystanku
 
 WITH new_stop AS (
@@ -133,8 +137,8 @@ INSERT INTO stops (name)
 
 ## dodawanie dnia wolnego:
 
-INSERT INTO driver_days_off (user_id, day_id, type)
-VALUES (1, 1, 'day_off');
+INSERT INTO driver_days_off (user_id, day_id, type, is_modified)
+VALUES (1, 4, 'day_off', true);
 
 ## dodawanie rezerwy:
 INSERT INTO driver_reserves (user_id, day_id, start_time, end_time)

@@ -5,6 +5,7 @@ import { db, closeDb } from './db/index.js';
 import usersRoutes from './routes/users.js';
 import daysRoutes from './routes/days.js';
 import userScheduleRoutes from './routes/userSchedule.js';
+import stopsRoutes from './routes/stops.js';
 import cors from '@fastify/cors';
 
 const app = Fastify({
@@ -25,6 +26,10 @@ await app.register(daysRoutes, {
 
 await app.register(userScheduleRoutes, {
   prefix: '/api/users',
+});
+
+await app.register(stopsRoutes, {
+  prefix: '/api/stops',
 });
 
 // Sprawdzenie działania API
