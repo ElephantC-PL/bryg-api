@@ -22,6 +22,20 @@
       "when": 1797010903111,
       "tag": "0002_add_schedule_modifications",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797677798189,
+      "tag": "0003_empty_lord_tyger",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797678562440,
+      "tag": "0004_pale_mister_sinister",
+      "breakpoints": true
     }
   ]
 }

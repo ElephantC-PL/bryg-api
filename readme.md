@@ -5,6 +5,13 @@ npx drizzle-kit migrate
 
 psql -U postgres -h localhost -p 5432 -d bryg_db
 
+PGHOST=pgsql1.calserver.eu
+PGPORT=5432
+PGDATABASE=adamczyk_bryg_db
+PGUSER=adamczyk_bryg_db
+PGPASSWORD='}6k7Ub{$CpFe)RdU'
+PORT=3000   
+
 ## użytkownicy:
 
 INSERT INTO users (number, first_name, last_name, user_type)
@@ -215,6 +222,71 @@ WHERE id = 4;
 
 ## brudnopis
 
-INSERT INTO change_days (day_id, change_id, leaving_driver_id, taking_driver_id)
-VALUES (5, 2, null, 1);
+kcje	id	brigade_id	start_time	end_time	shift_type	brigade_number	day_type
+Edycja	Usuń	
+12
+[fk]7	03:58:00	12:15:00	a	
+1
+normal
+Edycja	Usuń	
+1
+[fk]1	04:14:00	13:54:00	a	
+1
+normal
+Edycja	Usuń	
+7
+[fk]4	04:20:00	14:20:00	a	
+1
+weekend
+Edycja	Usuń	
+13
+[fk]7	12:15:00	19:59:00	b	
+1
+normal
+Edycja	Usuń	
+2
+[fk]1	13:54:00	22:50:00	b	
+1
+normal
+Edycja	Usuń	
+8
+[fk]4	14:20:00	23:09:00	b	
+1
+weekend
+Edycja	Usuń	
+3
+[fk]2	04:37:00	14:24:00	a	
+2
+normal
+Edycja	Usuń	
+9
+[fk]5	04:52:00	13:35:00	a	
+2
+weekend
+Edycja	Usuń	
+10
+[fk]5	13:35:00	22:50:00	b	
+2
+weekend
+Edycja	Usuń	
+4
+[fk]2	14:24:00	23:07:00	b	
+2
+normal
+Edycja	Usuń	
+5
+[fk]3	04:55:00	13:25:00	a	
+3
+normal
+Edycja	Usuń	
+6
+[fk]3	13:25:00	20:26:00	b	
+3
+normal
+Edycja	Usuń	
+11
+[fk]6	06:16:00	07:46:00	a	
+4
+normal
+
  

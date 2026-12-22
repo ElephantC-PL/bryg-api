@@ -10,6 +10,7 @@ import {
   uniqueIndex,
   check,
   boolean,
+  unique,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
@@ -116,6 +117,26 @@ export const tasks = pgTable('tasks', {
 
   shiftType: shiftTypeEnum('shift_type').notNull(),
 });
+
+// dodatkowe linie w zadaniach
+export const taskAdditionalLines = pgTable(
+  'task_additional_lines',
+  {
+    id: serial('id').primaryKey(),
+
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+
+    lineId: integer('line_id')
+      .notNull()
+      .references(() => lines.id, { onDelete: 'restrict' }),
+  },
+  (table) => [
+    unique().on(table.taskId, table.lineId),
+  ]
+);
+
 
 // Zmiany brygad
 export const brigadeChanges = pgTable('brigade_changes', {
