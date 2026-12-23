@@ -25,6 +25,7 @@ interface ScheduleEntry {
 interface ScheduleDay {
     day: number;
     weekday: string;
+    isVacation: boolean;
     entries: ScheduleEntry[];
 }
 
@@ -60,16 +61,20 @@ function normalizeTime(value: string): string | null {
 function parseScheduleEntry(
     rawText: string,
     y: number,
+    isDayRow = false,
 ): ScheduleEntry {
     const tokens = rawText.trim().split(/\s+/);
 
-    // Usuwamy numer dnia i nazwę dnia tygodnia,
-    // jeśli występują na początku wiersza.
     if (
         /^\d{1,2}$/.test(tokens[0] ?? '') &&
         WEEKDAYS.includes(tokens[1] ?? '')
     ) {
         tokens.splice(0, 2);
+    }
+
+    // U oznacza urlop i nie jest oznaczeniem linii.
+    if (isDayRow && tokens[0]?.toUpperCase() === 'U') {
+        tokens.shift();
     }
 
     // Znajdujemy pozycje wartości wyglądających jak godziny.
@@ -208,19 +213,22 @@ export function parseDriverSchedule(
                 .filter(Boolean)
                 .join(' ');
 
-            if (isDayRow) {
-                currentDay = {
-                    day: Number(dayMatch[0]),
-                    weekday: weekday!,
-                    entries: [],
-                };
+                if (isDayRow) {
+                    const tokens = rawText.trim().split(/\s+/);
 
-                result.days.push(currentDay);
-            }
+                    currentDay = {
+                        day: Number(dayMatch[0]),
+                        weekday: weekday!,
+                        isVacation: tokens[2]?.toUpperCase() === 'U',
+                        entries: [],
+                    };
+
+                    result.days.push(currentDay);
+                }
 
             if (currentDay) {
                 currentDay.entries.push(
-                    parseScheduleEntry(rawText, row.y)
+                    parseScheduleEntry(rawText, row.y, isDayRow)
                 );
             }
         }
