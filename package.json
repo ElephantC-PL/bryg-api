@@ -13,7 +13,7 @@
   "type": "module",
   "dependencies": {
     "@fastify/cors": "^11.4.3",
-    "@fastify/multipart": "^10.1.9",
+    "@fastify/multipart": "^10.1.10",
     "@sinclair/typebox": "^0.34.52",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",

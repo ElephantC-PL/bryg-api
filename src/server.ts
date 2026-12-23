@@ -1,5 +1,6 @@
 
 import Fastify from 'fastify';
+import multipart from '@fastify/multipart';
 import { sql } from 'drizzle-orm';
 import { db, closeDb } from './db/index.js';
 import usersRoutes from './routes/users.js';
@@ -8,6 +9,7 @@ import userScheduleRoutes from './routes/userSchedule.js';
 import stopsRoutes from './routes/stops.js';
 import brigadesRoutes from './routes/brigades.js';
 import linesRoutes from './routes/lines.js';
+import pdfRoutes from './routes/pdf.js';
 import cors from '@fastify/cors';
 
 const app = Fastify({
@@ -16,6 +18,13 @@ const app = Fastify({
 
 await app.register(cors, {
   origin: true,
+});
+
+await app.register(multipart, {
+    limits: {
+        fileSize: 10 * 1024 * 1024, // maksymalnie 10 MB
+        files: 1,                   // jeden plik na żądanie
+    },
 });
 
 await app.register(usersRoutes, {
@@ -38,8 +47,12 @@ await app.register(brigadesRoutes, {
   prefix: '/api/brigades',
 });
 
-app.register(linesRoutes, {
+await app.register(linesRoutes, {
   prefix: '/api/lines',
+});
+
+await app.register(pdfRoutes, {
+    prefix: '/api/pdf',
 });
 
 // Sprawdzenie działania API
