@@ -12,6 +12,8 @@ const WEEKDAYS = [
     'Nie',
 ];
 
+type ShiftType = 'a' | 'b' | 'c' | 'n' | null;
+
 interface ScheduleEntry {
     line: string | null;
     startTime: string | null;
@@ -55,6 +57,94 @@ function normalizeTime(value: string): string | null {
     return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
 }
 
+interface ParsedLine {
+    entryType: 'day_off' | 'reserve' | 'regular' | 'unknown';
+    line: string | null;
+    brigadeNumber: number | null;
+    shiftType: ShiftType;
+}
+
+function normalizeShiftType(value: string): ShiftType {
+    const normalized = value.toLowerCase();
+
+    if (
+        normalized === 'a' ||
+        normalized === 'b' ||
+        normalized === 'c' ||
+        normalized === 'n'
+    ) {
+        return normalized;
+    }
+
+    return null;
+}
+
+function parseLine(value: string | null): ParsedLine {
+    const normalized = value?.trim() ?? '';
+
+    // Dzień wolny
+    if (normalized.toLowerCase() === 'w') {
+        return {
+            entryType: 'day_off',
+            line: null,
+            brigadeNumber: null,
+            shiftType: null,
+        };
+    }
+
+    // Rezerwa: r-a, r-b, r-d1, r-d2
+    const reserveMatch = normalized.match(/^r-([a-z])([1-9]\d*)?$/i);
+
+    if (reserveMatch) {
+        const suffix = reserveMatch[2];
+
+        let shiftType = reserveMatch[1].toLowerCase();
+
+        if (suffix === '1') {
+            shiftType = 'a';
+        } else if (suffix === '2') {
+            shiftType = 'b';
+        }
+
+        return {
+            entryType: 'reserve',
+            line: null,
+            brigadeNumber: null,
+            shiftType: normalizeShiftType(shiftType),
+        };
+    }
+
+    // Zwykła linia:
+    // 29.4-b, ZT5.6-a, 22.2-d1, 22.2-d2
+    const regularMatch = normalized.match(
+        /^([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9]+)\.(\d+)-([a-z])([1-9]\d*)?$/i
+    );
+
+    if (regularMatch) {
+        let shiftType = regularMatch[3].toLowerCase();
+
+        if (regularMatch[4] === '1') {
+            shiftType = 'a';
+        } else if (regularMatch[4] === '2') {
+            shiftType = 'b';
+        }
+
+        return {
+            entryType: 'regular',
+            line: regularMatch[1],
+            brigadeNumber: Number(regularMatch[2]),
+            shiftType: normalizeShiftType(shiftType),
+        };
+    }
+
+    return {
+        entryType: 'unknown',
+        line: normalized || null,
+        brigadeNumber: null,
+        shiftType: null,
+    };
+}
+
 /**
  * Rozdziela pojedynczy wiersz na dane wpisu.
  */
@@ -95,6 +185,8 @@ function parseScheduleEntry(
 
     const line = beforeTimes[0] ?? null;
 
+    const parsedLine = parseLine(line);
+
     // Uwagi zachowujemy osobno.
     // Wyrażenia w nawiasach, np. "(za 1)", pozostają razem.
     const notes: string[] = [];
@@ -127,15 +219,15 @@ function parseScheduleEntry(
         .map((index) => normalizeTime(tokens[index]))
         .filter((value): value is string => value !== null);
 
-    return {
-        line,
-        startTime: firstThreeTimes[0] ?? null,
-        endTime: firstThreeTimes[1] ?? null,
-        duration: firstThreeTimes[2] ?? null,
-        notes,
-        rawText,
-        y,
-    };
+        return {
+            ...parsedLine,
+            startTime: firstThreeTimes[0] ?? null,
+            endTime: firstThreeTimes[1] ?? null,
+            duration: firstThreeTimes[2] ?? null,
+            notes,
+            rawText,
+            y,
+        };
 }
 
 export function parseDriverSchedule(
