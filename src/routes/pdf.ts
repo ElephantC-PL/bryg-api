@@ -200,10 +200,61 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                     isModified: false,
                 };
             });
+            
+            // Przygotowanie danych driver_days_off
+            const driverDaysOff = parsedSchedule.days
+            .filter((scheduleDay) =>
+                scheduleDay.isVacation ||
+                scheduleDay.entries.some((entry) => entry.entryType === 'day_off')
+            )
+            .map((scheduleDay) => {
+                const calendarDay = calendarDays.find(
+                    (day) => day.day === scheduleDay.day
+                );
+
+                if (!calendarDay) return null;
+
+                return {
+                    dayId: calendarDay.id,
+                    userId: driver.id,
+                    type: scheduleDay.isVacation
+                        ? 'vacation' as const
+                        : 'day_off' as const,
+                };
+            })
+            .filter((item) => item !== null);
+
+            // Przygotowanie danych driver_reserves
+            const driverReserves = parsedSchedule.days.flatMap((scheduleDay) => {
+                if (scheduleDay.isVacation) return [];
+
+                const calendarDay = calendarDays.find(
+                    (day) => day.day === scheduleDay.day
+                );
+
+                if (!calendarDay) return [];
+
+                return scheduleDay.entries
+                    .filter(
+                        (entry) =>
+                            entry.entryType === 'reserve' &&
+                            entry.startTime !== null &&
+                            entry.endTime !== null
+                    )
+                    .map((entry) => ({
+                        dayId: calendarDay.id,
+                        userId: driver.id,
+                        startTime: entry.startTime!,
+                        endTime: entry.endTime!,
+                        shiftType: entry.shiftType,
+                    }));
+            });
 
             // Główny pakiet danych do importu
             const dataToImport = {
                 driverDays,
+                driverDaysOff,
+                driverReserves,
             };
 
             // Grupowanie tekstu stron PDF

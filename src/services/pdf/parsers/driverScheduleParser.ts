@@ -22,6 +22,7 @@ interface ScheduleEntry {
     duration: string | null;
     notes: string[];
     rawText: string;
+    shiftType: ShiftType;
     y: number;
 }
 
