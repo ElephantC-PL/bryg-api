@@ -21,6 +21,8 @@ export const dayTypeEnum = pgEnum('day_type', [
   'weekend',
   'holiday',
   'special',
+  'weekend_and_holiday',
+  'sylwester',
 ]);
 
 // Typ zmiany
@@ -51,9 +53,16 @@ export const userTypeEnum = pgEnum('user_type', [
 ]);
 
 export const driverDayStatusEnum = pgEnum('driver_day_status', [
-  'brigade',
-  'reserve',
-  'day_off',
+    'regular',
+    'reserve',
+    'day_off',
+    'regular_with_error',
+    'error'
+]);
+
+export const driverDaySourceEnum = pgEnum('driver_day_source', [
+    'monthly_schedule',
+    'daily_plan',
 ]);
 
 export const dayOffTypeEnum = pgEnum('day_off_type', [
@@ -71,6 +80,21 @@ export const lineTypeEnum = pgEnum('line_type', [
   'night_bus',
   'special',
 ]);
+
+export const changeDriverTypeEnum = pgEnum('change_driver_type', [
+    'leaving',
+    'taking',
+]);
+
+export const unrecognizedTaskErrorEnum = pgEnum(
+    'unrecognized_task_error',
+    [
+        'line_not_found',
+        'brigade_not_found',
+        'task_not_found',
+        'invalid_times',
+    ]
+);
 
 // Linie
 export const lines = pgTable('lines', {
@@ -247,106 +271,152 @@ export const days = pgTable(
   ]
 );
 
+export const driverDays = pgTable(
+    'driver_days',
+    {
+        id: serial('id').primaryKey(),
+
+        dayId: integer('day_id')
+            .notNull()
+            .references(() => days.id, { onDelete: 'cascade' }),
+
+        userId: integer('user_id')
+            .notNull()
+            .references(() => users.id, { onDelete: 'cascade' }),
+
+        status: driverDayStatusEnum('status').notNull(),
+
+        source: driverDaySourceEnum('source').notNull(),
+
+        isModified: boolean('is_modified')
+            .notNull()
+            .default(false),
+    },
+    (table) => [
+        uniqueIndex('driver_days_day_id_user_id_idx')
+            .on(table.dayId, table.userId),
+    ]
+);
+
 // Zadania w konkretnym dniu
-export const taskDays = pgTable('task_days', {
-  id: serial('id').primaryKey(),
+export const taskDays = pgTable(
+    'task_days',
+    {
+        id: serial('id').primaryKey(),
 
-  dayId: integer('day_id')
-    .notNull()
-    .references(() => days.id, { onDelete: 'cascade' }),
+        driverDayId: integer('driver_day_id')
+            .notNull()
+            .references(() => driverDays.id, { onDelete: 'cascade' }),
 
-  taskId: integer('task_id')
-    .notNull()
-    .references(() => tasks.id, { onDelete: 'restrict' }),
+        dayId: integer('day_id')
+            .notNull()
+            .references(() => days.id, { onDelete: 'cascade' }),
 
-  driverId: integer('driver_id')
-    .references(() => users.id, { onDelete: 'set null' }),
+        taskId: integer('task_id')
+            .notNull()
+            .references(() => tasks.id, { onDelete: 'restrict' }),
 
-  vehicleId: integer('vehicle_id')
-    .references(() => vehicles.id, { onDelete: 'set null' }),
+        vehicleId: integer('vehicle_id')
+            .references(() => vehicles.id, { onDelete: 'set null' }),
+    },
+    (table) => [
+        uniqueIndex('task_days_day_id_task_id_idx')
+            .on(table.dayId, table.taskId),
+    ]
+);
 
-  isModified: boolean('is_modified').notNull().default(false),
-},
-(table) => [
-  uniqueIndex('task_days_day_id_task_id_idx')
-    .on(table.dayId, table.taskId),
-]);
+export const unrecognizedTasks = pgTable(
+    'unrecognized_tasks',
+    {
+        id: serial('id').primaryKey(),
+
+        driverDayId: integer('driver_day_id')
+            .notNull()
+            .references(() => driverDays.id, { onDelete: 'cascade' }),
+
+        dayId: integer('day_id')
+            .notNull()
+            .references(() => days.id, { onDelete: 'cascade' }),
+
+        task: text('task').notNull(),
+
+        errorType: unrecognizedTaskErrorEnum('error_type').notNull(),
+
+        source: driverDaySourceEnum('source').notNull(),
+
+        vehicleId: integer('vehicle_id')
+            .references(() => vehicles.id, { onDelete: 'set null' }),
+    }
+);
 
 // Zmiany kierowców w konkretnym dniu
-export const changeDays = pgTable('change_days', {
-  id: serial('id').primaryKey(),
+export const changeDays = pgTable(
+    'change_days',
+    {
+        id: serial('id').primaryKey(),
 
-  dayId: integer('day_id')
-    .notNull()
-    .references(() => days.id, { onDelete: 'cascade' }),
+        dayId: integer('day_id')
+            .notNull()
+            .references(() => days.id, { onDelete: 'cascade' }),
 
-  changeId: integer('change_id')
-    .notNull()
-    .references(() => brigadeChanges.id, { onDelete: 'restrict' }),
+        changeId: integer('change_id')
+            .notNull()
+            .references(() => brigadeChanges.id, { onDelete: 'restrict' }),
 
-  leavingDriverId: integer('leaving_driver_id')    
-    .references(() => users.id, { onDelete: 'restrict' }),
+        driverId: integer('driver_id')
+            .notNull()
+            .references(() => users.id, { onDelete: 'restrict' }),
 
-  takingDriverId: integer('taking_driver_id')    
-    .references(() => users.id, { onDelete: 'restrict' }),
+        type: changeDriverTypeEnum('type').notNull(),
 
-  leavingDriverIsModified: boolean('leaving_driver_is_modified')
-    .notNull()
-    .default(false),
+        source: driverDaySourceEnum('source').notNull(),
 
-  takingDriverIsModified: boolean('taking_driver_is_modified')
-    .notNull()
-    .default(false),
-},
-(table) => [
-  uniqueIndex('change_days_day_id_change_id_idx')
-    .on(table.dayId, table.changeId),
-]);
+        isModified: boolean('is_modified')
+            .notNull()
+            .default(false),
+    },
+    (table) => [
+        uniqueIndex('change_days_day_id_change_id_type_idx')
+            .on(table.dayId, table.changeId, table.type),
+    ]
+);
 
 // Dni wolne kierowcy
 export const driverDaysOff = pgTable(
-  'driver_days_off',
-  {
-    id: serial('id').primaryKey(),
+    'driver_days_off',
+    {
+        id: serial('id').primaryKey(),
 
-    userId: integer('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+        driverDayId: integer('driver_day_id')
+            .notNull()
+            .references(() => driverDays.id, { onDelete: 'cascade' }),
 
-    dayId: integer('day_id')
-      .notNull()
-      .references(() => days.id, { onDelete: 'cascade' }),
-
-    type: dayOffTypeEnum('type').notNull(),
-    isModified: boolean('is_modified').notNull().default(false),
-  },
-  (table) => [
-    uniqueIndex('driver_days_off_user_id_day_id_idx')
-      .on(table.userId, table.dayId),
-  ]
+        type: dayOffTypeEnum('type').notNull(),
+    },
+    (table) => [
+        uniqueIndex('driver_days_off_driver_day_id_idx')
+            .on(table.driverDayId),
+    ]
 );
 
 // Rezerwy kierowców w konkretnym dniu
 export const driverReserves = pgTable(
-  'driver_reserves',
-  {
-    id: serial('id').primaryKey(),
+    'driver_reserves',
+    {
+        id: serial('id').primaryKey(),
 
-    userId: integer('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+        driverDayId: integer('driver_day_id')
+            .notNull()
+            .references(() => driverDays.id, { onDelete: 'cascade' }),
 
-    dayId: integer('day_id')
-      .notNull()
-      .references(() => days.id, { onDelete: 'cascade' }),
+        startTime: time('start_time').notNull(),
 
-    startTime: time('start_time').notNull(),
-    endTime: time('end_time').notNull(),
-    shiftType: shiftTypeEnum('shift_type'),
-    isModified: boolean('is_modified').notNull().default(false),
-  },
-  (table) => [
-    uniqueIndex('driver_reserves_user_id_day_id_idx')
-      .on(table.userId, table.dayId),
-  ]
+        endTime: time('end_time').notNull(),
+
+        shiftType: shiftTypeEnum('shift_type'),
+    },
+    (table) => [
+        uniqueIndex('driver_reserves_driver_day_id_idx')
+            .on(table.driverDayId),
+    ]
 );

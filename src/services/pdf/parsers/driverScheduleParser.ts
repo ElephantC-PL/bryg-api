@@ -15,6 +15,7 @@ const WEEKDAYS = [
 type ShiftType = 'a' | 'b' | 'c' | 'n' | null;
 
 interface ScheduleEntry {
+    entryType: 'day_off' | 'reserve' | 'regular' | 'unknown';
     line: string | null;
     startTime: string | null;
     endTime: string | null;
