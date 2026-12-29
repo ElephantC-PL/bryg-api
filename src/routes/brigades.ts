@@ -16,7 +16,14 @@ interface CreateBrigadeBody {
     brigade: {
         number: number;
         lineId: number;
-        dayType: 'normal' | 'school_break' | 'weekend' | 'holiday' | 'special';
+        dayType:
+            | 'normal'
+            | 'school_break'
+            | 'weekend'
+            | 'holiday'
+            | 'weekend_and_holiday'
+            | 'special'
+            | 'sylwester';
         schedulePdfUrl: string | null;
     };
     tasks: Array<{
@@ -53,7 +60,9 @@ const brigadesRoutes: FastifyPluginAsync = async (app) => {
                     school_break: [],
                     weekend: [],
                     holiday: [],
+                    weekend_and_holiday: [],
                     special: [],
+                    sylwester: [],
                 });
             }
 
