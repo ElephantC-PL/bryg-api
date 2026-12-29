@@ -91,6 +91,7 @@ export const unrecognizedTaskErrorEnum = pgEnum(
     [
         'line_not_found',
         'brigade_not_found',
+        'dubled_brigade',
         'task_not_found',
         'invalid_times',
     ]

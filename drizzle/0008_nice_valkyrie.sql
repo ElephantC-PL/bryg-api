@@ -1,0 +1,1 @@
+ALTER TYPE "public"."driver_day_status" ADD VALUE 'error';

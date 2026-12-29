@@ -57,6 +57,13 @@
       "when": 1798375886353,
       "tag": "0007_fair_electro",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798499767020,
+      "tag": "0008_nice_valkyrie",
+      "breakpoints": true
     }
   ]
 }
