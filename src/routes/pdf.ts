@@ -1,4 +1,3 @@
-
 import type { FastifyPluginAsync } from 'fastify';
 import { eq, asc, and, inArray } from 'drizzle-orm';
 
@@ -10,11 +9,16 @@ import {
     lines,
     brigades,
     tasks,
-    brigadeChanges
+    brigadeChanges,
+    driverDays,
+    driverDaysOff,
+    driverReserves,
+    taskDays,
+    unrecognizedTasks,
+    changeDays,
 } from '../db/schema.js';
 
 import { extractText } from '../services/pdf/extractText.js';
-import { groupTextByRows } from '../services/pdf/groupTextByRows.js';
 import { parseDriverSchedule } from '../services/pdf/parsers/driverScheduleParser.js';
 
 type DriverDayStatus =
@@ -24,33 +28,34 @@ type DriverDayStatus =
     | 'day_off'
     | 'error';
 
+type UnrecognizedTaskError =
+    | 'line_not_found'
+    | 'brigade_not_found'
+    | 'dubled_brigade'
+    | 'task_not_found'
+    | 'invalid_times';
+
 function getDriverDayStatus(day: {
     isVacation: boolean;
     entries: {
         entryType: 'day_off' | 'reserve' | 'regular' | 'unknown';
     }[];
 }): DriverDayStatus {
-    // Urlop
-    if (day.isVacation) {
-        return 'day_off';
-    }
+    if (day.isVacation) return 'day_off';
 
-    // Pierwszy wpis oznacza dzień wolny
     if (day.entries[0]?.entryType === 'day_off') {
         return 'day_off';
     }
 
-    // Jeśli występuje regular, ma pierwszeństwo przed reserve
+    // Regular ma pierwszeństwo przed reserve.
     if (day.entries.some((entry) => entry.entryType === 'regular')) {
         return 'regular_with_error';
     }
 
-    // Rezerwa
     if (day.entries.some((entry) => entry.entryType === 'reserve')) {
         return 'reserve';
     }
 
-    // Nie udało się rozpoznać rodzaju dnia
     return 'error';
 }
 
@@ -77,16 +82,13 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
 
             const buffer = await file.toBuffer();
 
-            // Odczyt PDF
+            // Odczyt i parsowanie PDF.
             const result = await extractText(buffer);
-
-            // Parsowanie grafiku
             const parsedSchedule = parseDriverSchedule(
                 result.pages,
                 result.fullText,
             );
 
-            // Sprawdzenie numeru kierowcy
             if (parsedSchedule.driverNumber === null) {
                 return reply.code(400).send({
                     error: 'Nie udało się odczytać numeru kierowcy.',
@@ -94,7 +96,6 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                 });
             }
 
-            // Mapa nazw miesięcy na numery
             const monthNumbers: Record<string, number> = {
                 styczeń: 1,
                 stycznia: 1,
@@ -139,7 +140,6 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                 });
             }
 
-            // Wyszukanie miesiąca i roku w bazie
             const [calendarMonth] = await db
                 .select()
                 .from(months)
@@ -153,19 +153,17 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
 
             if (!calendarMonth) {
                 return reply.code(404).send({
-                    error: 'Brak dni w bazie danych',
+                    error: 'Brak miesiąca w bazie danych.',
                     parsedSchedule,
                 });
             }
 
-            // Pobranie dni danego miesiąca
             const calendarDays = await db
                 .select()
                 .from(days)
                 .where(eq(days.monthId, calendarMonth.id))
                 .orderBy(asc(days.day));
 
-            // Sprawdzenie kompletności kalendarza
             const expectedDays = new Date(year, month, 0).getDate();
 
             if (
@@ -173,14 +171,13 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                 calendarDays.some((day, index) => day.day !== index + 1)
             ) {
                 return reply.code(404).send({
-                    error: 'Brak dni w bazie danych',
+                    error: 'Brak dni w bazie danych.',
                     parsedSchedule,
                     expectedDays,
                     foundDays: calendarDays.length,
                 });
             }
 
-            // Wyszukanie kierowcy
             const [driver] = await db
                 .select()
                 .from(users)
@@ -194,187 +191,377 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                 });
             }
 
-            // Przygotowanie danych driver_days
-            const driverDays = calendarDays.map((calendarDay) => {
-                const scheduleDay = parsedSchedule.days.find(
-                    (day) => day.day === calendarDay.day,
-                );
-
-                const status = scheduleDay
-                    ? getDriverDayStatus(scheduleDay)
-                    : 'error';
-
-                return {
-                    dayId: calendarDay.id,
-                    userId: driver.id,
-                    status,
-                    source: 'monthly_schedule' as const,
-                    isModified: false,
-                };
-            });
-
-            const driverDayIdByDayId = new Map(
-                driverDays.map((driverDay, index) => [
-                    driverDay.dayId,
-                    -(index + 1),
-                ])
+            const calendarDayByNumber = new Map(
+                calendarDays.map((calendarDay) => [
+                    calendarDay.day,
+                    calendarDay,
+                ]),
             );
-            
-            // Przygotowanie danych driver_days_off
-            const driverDaysOff = parsedSchedule.days
-            .filter((scheduleDay) =>
-                scheduleDay.isVacation ||
-                scheduleDay.entries.some((entry) => entry.entryType === 'day_off')
-            )
-            .map((scheduleDay) => {
-                const calendarDay = calendarDays.find(
-                    (day) => day.day === scheduleDay.day
+
+            const parsedDayByNumber = new Map(
+                parsedSchedule.days.map((scheduleDay) => [
+                    scheduleDay.day,
+                    scheduleDay,
+                ]),
+            );
+
+            // Dni, które rzeczywiście występują w odczytanym PDF.
+            // Nie tworzymy driver_day dla dnia, którego parser nie odczytał.
+            const scheduleCalendarDays = calendarDays.filter((calendarDay) =>
+                parsedDayByNumber.has(calendarDay.day),
+            );
+
+            const importResult = await db.transaction(async (tx) => {
+                const calendarDayIds = calendarDays.map((day) => day.id);
+
+                // 1. Pobranie istniejących dni kierowcy dla tego miesiąca.
+                const existingDriverDays = calendarDayIds.length
+                    ? await tx
+                          .select()
+                          .from(driverDays)
+                          .where(
+                              and(
+                                  eq(driverDays.userId, driver.id),
+                                  inArray(driverDays.dayId, calendarDayIds),
+                              ),
+                          )
+                    : [];
+
+                const existingDriverDayByCalendarDayId = new Map(
+                    existingDriverDays.map((driverDay) => [
+                        driverDay.dayId,
+                        driverDay,
+                    ]),
                 );
 
-                if (!calendarDay) return null;
+                // 2. Pobranie błędów istniejących dni kierowcy.
+                const existingUnrecognizedTasks = existingDriverDays.length
+                    ? await tx
+                          .select()
+                          .from(unrecognizedTasks)
+                          .where(
+                              inArray(
+                                  unrecognizedTasks.driverDayId,
+                                  existingDriverDays.map((day) => day.id),
+                              ),
+                          )
+                    : [];
 
-                return {
-                    dayId: calendarDay.id,
-                    userId: driver.id,
-                    type: scheduleDay.isVacation
-                        ? 'vacation' as const
-                        : 'day_off' as const,
-                };
-            })
-            .filter((item) => item !== null);
+                const unrecognizedByDriverDayId = new Map<
+                    number,
+                    typeof existingUnrecognizedTasks
+                >();
 
-            // Przygotowanie danych driver_reserves
-            const driverReserves = parsedSchedule.days.flatMap((scheduleDay) => {
-                if (scheduleDay.isVacation) return [];
+                for (const task of existingUnrecognizedTasks) {
+                    const current =
+                        unrecognizedByDriverDayId.get(task.driverDayId) ?? [];
+                    current.push(task);
+                    unrecognizedByDriverDayId.set(task.driverDayId, current);
+                }
 
-                const calendarDay = calendarDays.find(
-                    (day) => day.day === scheduleDay.day
-                );
+                // 3. Podział na nowe dni, dni do ponownej próby i dni pomijane.
+                const daysToImport = [];
+                const daysToRetry: {
+                    calendarDay: (typeof calendarDays)[number];
+                    driverDay: (typeof existingDriverDays)[number];
+                    errors: typeof existingUnrecognizedTasks;
+                }[] = [];
+                const daysToSkip: number[] = [];
 
-                if (!calendarDay) return [];
+                for (const calendarDay of scheduleCalendarDays) {
+                    const existingDriverDay =
+                        existingDriverDayByCalendarDayId.get(calendarDay.id);
 
-                return scheduleDay.entries
-                    .filter(
-                        (entry) =>
-                            entry.entryType === 'reserve' &&
-                            entry.startTime !== null &&
-                            entry.endTime !== null
-                    )
-                    .map((entry) => ({
+                    if (!existingDriverDay) {
+                        daysToImport.push(calendarDay);
+                        continue;
+                    }
+
+                    // Ręcznie zmodyfikowany dzień jest zawsze chroniony.
+                    if (existingDriverDay.isModified) {
+                        daysToSkip.push(calendarDay.day);
+                        continue;
+                    }
+
+                    const errors =
+                        unrecognizedByDriverDayId.get(existingDriverDay.id) ??
+                        [];
+
+                    if (errors.length > 0) {
+                        daysToRetry.push({
+                            calendarDay,
+                            driverDay: existingDriverDay,
+                            errors,
+                        });
+                    } else {
+                        daysToSkip.push(calendarDay.day);
+                    }
+                }
+
+                // 4. Utworzenie driver_days tylko dla brakujących dni.
+                const newDriverDayValues = daysToImport.map((calendarDay) => {
+                    const scheduleDay = parsedDayByNumber.get(calendarDay.day)!;
+
+                    return {
                         dayId: calendarDay.id,
                         userId: driver.id,
-                        startTime: entry.startTime!,
-                        endTime: entry.endTime!,
-                        shiftType: entry.shiftType,
-                    }));
-            });
+                        status: getDriverDayStatus(scheduleDay),
+                        source: 'monthly_schedule' as const,
+                        isModified: false,
+                    };
+                });
 
-            // Pobieramy numery linii występujące we wpisach regularnych.
-            const lineNames = [
-                ...new Set(
-                    parsedSchedule.days.flatMap((day) =>
-                        day.entries
-                            .filter((entry) => entry.entryType === 'regular')
-                            .map((entry) => entry.line)
-                            .filter((line): line is string => line !== null)
-                    )
-                ),
-            ];
+                const insertedDriverDays = newDriverDayValues.length
+                    ? await tx
+                          .insert(driverDays)
+                          .values(newDriverDayValues)
+                          .returning()
+                    : [];
 
-            // 1. Pobranie linii
-            const dbLines = lineNames.length
-                ? await db.select().from(lines).where(inArray(lines.name, lineNames))
-                : [];
+                // Mapa zawiera prawdziwe ID zarówno nowych, jak i istniejących dni.
+                const driverDayIdByCalendarDayId = new Map<number, number>();
 
-            // Pobieramy typy dni występujące w kalendarzu.
-            // Dla holiday dodatkowo potrzebujemy weekend_and_holiday.
-            const brigadeDayTypes = new Set<
-                typeof brigades.$inferSelect.dayType
-            >();
-
-            for (const calendarDay of calendarDays) {
-                brigadeDayTypes.add(calendarDay.dayType);
-
-                if (calendarDay.dayType === 'holiday') {
-                    brigadeDayTypes.add('weekend_and_holiday');
+                for (const existing of existingDriverDays) {
+                    driverDayIdByCalendarDayId.set(
+                        existing.dayId,
+                        existing.id,
+                    );
                 }
-            }
 
-            // 2. Pobranie brygad
-            const lineIds = dbLines.map((line) => line.id);
+                for (const inserted of insertedDriverDays) {
+                    driverDayIdByCalendarDayId.set(
+                        inserted.dayId,
+                        inserted.id,
+                    );
+                }
 
-            const dbBrigades = lineIds.length
-                ? await db.select().from(brigades).where(
-                    and(
-                        inArray(brigades.lineId, lineIds),
-                        inArray(brigades.dayType, [...brigadeDayTypes])
-                    )
-                )
-                : [];
+                // 5. Dane zależne od driver_days tworzymy tylko dla nowych dni.
+                const driverDaysOffValues = [];
+                const driverReservesValues = [];
 
-            // 3. Pobranie zadań
-            const brigadeIds = dbBrigades.map((brigade) => brigade.id);
+                for (const calendarDay of daysToImport) {
+                    const scheduleDay = parsedDayByNumber.get(calendarDay.day)!;
+                    const driverDayId =
+                        driverDayIdByCalendarDayId.get(calendarDay.id);
 
-            const dbTasks = brigadeIds.length
-                ? await db.select().from(tasks).where(
-                    inArray(tasks.brigadeId, brigadeIds)
-                )
-                : [];
+                    if (driverDayId === undefined) continue;
 
-            // Pobieramy zmiany dla brygad, które mają zadania w bazie.
-            const dbBrigadeChanges = brigadeIds.length
-                ? await db.select().from(brigadeChanges).where(
-                    inArray(brigadeChanges.brigadeId, brigadeIds)
-                )
-                : [];
+                    if (
+                        scheduleDay.isVacation ||
+                        scheduleDay.entries.some(
+                            (entry) => entry.entryType === 'day_off',
+                        )
+                    ) {
+                        driverDaysOffValues.push({
+                            driverDayId,
+                            type: scheduleDay.isVacation
+                                ? ('vacation' as const)
+                                : ('day_off' as const),
+                        });
+                    }
 
-            const taskDays = [];
-            const unrecognizedTasks = [];
+                    // W tabeli driver_reserves jest jeden rekord na driver_day.
+                    // Zapisujemy pierwszy poprawny wpis rezerwy z danego dnia.
+                    if (!scheduleDay.isVacation) {
+                        const reserveEntry = scheduleDay.entries.find(
+                            (entry) =>
+                                entry.entryType === 'reserve' &&
+                                entry.startTime !== null &&
+                                entry.endTime !== null,
+                        );
 
-            for (const scheduleDay of parsedSchedule.days) {
-                if (scheduleDay.isVacation) continue;
+                        if (
+                            reserveEntry?.startTime &&
+                            reserveEntry.endTime
+                        ) {
+                            driverReservesValues.push({
+                                driverDayId,
+                                startTime: reserveEntry.startTime,
+                                endTime: reserveEntry.endTime,
+                                shiftType: reserveEntry.shiftType,
+                            });
+                        }
+                    }
+                }
 
-                const calendarDay = calendarDays.find(
-                    (day) => day.day === scheduleDay.day
-                );
+                const insertedDriverDaysOff = driverDaysOffValues.length
+                    ? await tx
+                          .insert(driverDaysOff)
+                          .values(driverDaysOffValues)
+                          .onConflictDoNothing()
+                          .returning({ id: driverDaysOff.id })
+                    : [];
 
-                if (!calendarDay) continue;
+                const insertedDriverReserves = driverReservesValues.length
+                    ? await tx
+                          .insert(driverReserves)
+                          .values(driverReservesValues)
+                          .onConflictDoNothing()
+                          .returning({ id: driverReserves.id })
+                    : [];
 
-                const driverDayId = driverDayIdByDayId.get(calendarDay.id);
+                // 6. Przygotowanie wpisów do rozpoznania.
+                // Nowe dni: wszystkie regularne wpisy.
+                // Dni ponawiane: wyłącznie wpisy odpowiadające istniejącym błędom.
+                const processItems: {
+                    calendarDay: (typeof calendarDays)[number];
+                    driverDayId: number;
+                    entry: NonNullable<
+                        ReturnType<typeof parsedDayByNumber.get>
+                    >['entries'][number];
+                    existingUnrecognizedTaskId?: number;
+                }[] = [];
 
-                if (driverDayId === undefined) continue;                
+                for (const calendarDay of daysToImport) {
+                    const scheduleDay = parsedDayByNumber.get(calendarDay.day)!;
+                    const driverDayId =
+                        driverDayIdByCalendarDayId.get(calendarDay.id);
 
-                // Rezerw i dni wolnych nie obsługujemy tutaj.
-                const regularEntries = scheduleDay.entries.filter(
-                    (entry) => entry.entryType === 'regular'
-                );
+                    if (driverDayId === undefined || scheduleDay.isVacation) {
+                        continue;
+                    }
 
-                for (const entry of regularEntries) {
-                    let errorType:
-                        | 'line_not_found'
-                        | 'brigade_not_found'
-                        | 'dubled_brigade'
-                        | 'task_not_found'
-                        | 'invalid_times'
-                        | null = null;
+                    for (const entry of scheduleDay.entries) {
+                        if (entry.entryType !== 'regular') continue;
 
-                    let matchedTask: typeof dbTasks[number] | undefined;
+                        processItems.push({
+                            calendarDay,
+                            driverDayId,
+                            entry,
+                        });
+                    }
+                }
 
-                    // 1. Sprawdzamy linię.
+                for (const retryDay of daysToRetry) {
+                    const scheduleDay = parsedDayByNumber.get(
+                        retryDay.calendarDay.day,
+                    );
+
+                    if (!scheduleDay || scheduleDay.isVacation) continue;
+
+                    // Kolejka zapobiega wielokrotnemu wykorzystaniu jednego wpisu,
+                    // gdy w grafiku powtarza się identyczny tekst zadania.
+                    const entriesByRawText = new Map<
+                        string,
+                        typeof scheduleDay.entries
+                    >();
+
+                    for (const entry of scheduleDay.entries) {
+                        if (entry.entryType !== 'regular') continue;
+
+                        const queue = entriesByRawText.get(entry.rawText) ?? [];
+                        queue.push(entry);
+                        entriesByRawText.set(entry.rawText, queue);
+                    }
+
+                    for (const error of retryDay.errors) {
+                        const queue = entriesByRawText.get(error.task);
+                        const entry = queue?.shift();
+
+                        // Jeśli wpisu nie ma już w aktualnym PDF, pozostawiamy
+                        // istniejący błąd bez zmian.
+                        if (!entry) continue;
+
+                        processItems.push({
+                            calendarDay: retryDay.calendarDay,
+                            driverDayId: retryDay.driverDay.id,
+                            entry,
+                            existingUnrecognizedTaskId: error.id,
+                        });
+                    }
+                }
+
+                // 7. Pobranie linii, brygad, zadań i zmian potrzebnych
+                // do rozpoznania wpisów z nowych dni oraz ponawianych błędów.
+                const lineNames = [
+                    ...new Set(
+                        processItems
+                            .map((item) => item.entry.line)
+                            .filter((line): line is string => line !== null),
+                    ),
+                ];
+
+                const dbLines = lineNames.length
+                    ? await tx
+                          .select()
+                          .from(lines)
+                          .where(inArray(lines.name, lineNames))
+                    : [];
+
+                const brigadeDayTypes = new Set<
+                    typeof brigades.$inferSelect.dayType
+                >();
+
+                for (const item of processItems) {
+                    brigadeDayTypes.add(item.calendarDay.dayType);
+
+                    if (item.calendarDay.dayType === 'holiday') {
+                        brigadeDayTypes.add('weekend_and_holiday');
+                    }
+                }
+
+                const lineIds = dbLines.map((line) => line.id);
+
+                const dbBrigades =
+                    lineIds.length && brigadeDayTypes.size
+                        ? await tx
+                              .select()
+                              .from(brigades)
+                              .where(
+                                  and(
+                                      inArray(brigades.lineId, lineIds),
+                                      inArray(brigades.dayType, [
+                                          ...brigadeDayTypes,
+                                      ]),
+                                  ),
+                              )
+                        : [];
+
+                const brigadeIds = dbBrigades.map((brigade) => brigade.id);
+
+                const dbTasks = brigadeIds.length
+                    ? await tx
+                          .select()
+                          .from(tasks)
+                          .where(inArray(tasks.brigadeId, brigadeIds))
+                    : [];
+
+                const dbBrigadeChanges = brigadeIds.length
+                    ? await tx
+                          .select()
+                          .from(brigadeChanges)
+                          .where(inArray(brigadeChanges.brigadeId, brigadeIds))
+                    : [];
+
+                // 8. Rozpoznanie zadań i przygotowanie zapisów.
+                const taskDayValues = [];
+                const newUnrecognizedTaskValues = [];
+                const changeDayValues = [];
+                let repairedErrors = 0;
+                let updatedErrors = 0;
+
+                for (const item of processItems) {
+                    const { calendarDay, driverDayId, entry } = item;
+
+                    let errorType: UnrecognizedTaskError | null = null;
+                    let matchedTask:
+                        | (typeof dbTasks)[number]
+                        | undefined;
+
                     const matchedLine = dbLines.find(
-                        (line) => line.name === entry.line
+                        (line) => line.name === entry.line,
                     );
 
                     if (!matchedLine) {
                         errorType = 'line_not_found';
                     }
 
-                    // 2. Sprawdzamy brygadę.
                     if (!errorType && matchedLine) {
                         if (entry.brigadeNumber === null) {
                             errorType = 'brigade_not_found';
                         } else {
-                            const allowedDayTypes =
+                            const allowedDayTypes:
+                                (typeof brigades.$inferSelect.dayType)[] =
                                 calendarDay.dayType === 'holiday'
                                     ? ['holiday', 'weekend_and_holiday']
                                     : [calendarDay.dayType];
@@ -383,7 +570,7 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                                 (brigade) =>
                                     brigade.lineId === matchedLine.id &&
                                     brigade.number === entry.brigadeNumber &&
-                                    allowedDayTypes.includes(brigade.dayType)
+                                    allowedDayTypes.includes(brigade.dayType),
                             );
 
                             if (matchingBrigades.length === 0) {
@@ -393,17 +580,15 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                             } else {
                                 const matchedBrigade = matchingBrigades[0];
 
-                                // 3. Sprawdzamy zadanie według shiftType.
                                 const matchingTasks = dbTasks.filter(
                                     (task) =>
                                         task.brigadeId === matchedBrigade.id &&
-                                        task.shiftType === entry.shiftType
+                                        task.shiftType === entry.shiftType,
                                 );
 
                                 if (matchingTasks.length === 0) {
                                     errorType = 'task_not_found';
                                 } else {
-                                    // 4. Sprawdzamy godziny.
                                     matchedTask = matchingTasks.find(
                                         (task) =>
                                             entry.startTime !== null &&
@@ -411,7 +596,7 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                                             normalizeTime(task.startTime) ===
                                                 normalizeTime(entry.startTime) &&
                                             normalizeTime(task.endTime) ===
-                                                normalizeTime(entry.endTime)
+                                                normalizeTime(entry.endTime),
                                     );
 
                                     if (!matchedTask) {
@@ -422,124 +607,228 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                         }
                     }
 
-                    // 5. Przygotowujemy wynik.
-                    if (matchedTask && !errorType) {                   
-                        taskDays.push({
+                    if (matchedTask && !errorType) {
+                        taskDayValues.push({
                             dayId: calendarDay.id,
                             driverDayId,
                             taskId: matchedTask.id,
                             vehicleId: null,
                         });
-                    } else {
-                        unrecognizedTasks.push({
-                            dayId: calendarDay.id,
-                            driverDayId,
-                            task: entry.rawText,
-                            errorType: errorType ?? 'task_not_found',
-                            source: 'monthly_schedule' as const,
-                            vehicleId: null,
-                        });
-                    }
-                }
-            }
 
-            const changeDays = [];
+                        // Po poprawnym rozpoznaniu usuwamy konkretny błąd,
+                        // który właśnie ponownie przetworzyliśmy.
+                        if (item.existingUnrecognizedTaskId !== undefined) {
+                            const deletedErrors = await tx
+                                .delete(unrecognizedTasks)
+                                .where(
+                                    eq(
+                                        unrecognizedTasks.id,
+                                        item.existingUnrecognizedTaskId,
+                                    ),
+                                )
+                                .returning({ id: unrecognizedTasks.id });
 
-            for (const taskDay of taskDays) {
-                // Odnajdujemy zadanie.
-                const task = dbTasks.find(
-                    (item) => item.id === taskDay.taskId
-                );
-
-                if (!task) continue;
-
-                // Dla zmiany n nie szukamy żadnych zmian brygady.
-                if (task.shiftType === 'n') continue;
-
-                // Ustalamy, jakich zmian szukamy.
-                const requiredChanges: {
-                    changeType: 'a/b' | 'b/c';
-                    type: 'leaving' | 'taking';
-                }[] = [];
-
-                if (task.shiftType === 'a') {
-                    requiredChanges.push({
-                        changeType: 'a/b',
-                        type: 'leaving',
-                    });
-                }
-
-                if (task.shiftType === 'b') {
-                    requiredChanges.push(
-                        {
-                            changeType: 'a/b',
-                            type: 'taking',
-                        },
-                        {
-                            changeType: 'b/c',
-                            type: 'leaving',
+                            repairedErrors += deletedErrors.length;
                         }
-                    );
-                }
 
-                if (task.shiftType === 'c') {
-                    requiredChanges.push({
-                        changeType: 'b/c',
-                        type: 'taking',
-                    });
-                }
+                        // Przygotowanie change_days dla rozpoznanego zadania.
+                        if (matchedTask.shiftType !== 'n') {
+                            const requiredChanges: {
+                                changeType: 'a/b' | 'b/c';
+                                type: 'leaving' | 'taking';
+                            }[] = [];
 
-                // Wyszukujemy zmiany przypisane do brygady zadania.
-                for (const required of requiredChanges) {
-                    const matchingChanges = dbBrigadeChanges.filter(
-                        (change) =>
-                            change.brigadeId === task.brigadeId &&
-                            change.changeType === required.changeType
-                    );
+                            if (matchedTask.shiftType === 'a') {
+                                requiredChanges.push({
+                                    changeType: 'a/b',
+                                    type: 'leaving',
+                                });
+                            }
 
-                    for (const change of matchingChanges) {
-                        changeDays.push({
-                            dayId: taskDay.dayId,
-                            changeId: change.id,
-                            driverId: driver.id,
-                            type: required.type,
-                            source: 'monthly_schedule' as const,
-                            isModified: false,
-                        });
+                            if (matchedTask.shiftType === 'b') {
+                                requiredChanges.push(
+                                    {
+                                        changeType: 'a/b',
+                                        type: 'taking',
+                                    },
+                                    {
+                                        changeType: 'b/c',
+                                        type: 'leaving',
+                                    },
+                                );
+                            }
+
+                            if (matchedTask.shiftType === 'c') {
+                                requiredChanges.push({
+                                    changeType: 'b/c',
+                                    type: 'taking',
+                                });
+                            }
+
+                            for (const required of requiredChanges) {
+                                const matchingChanges =
+                                    dbBrigadeChanges.filter(
+                                        (change) =>
+                                            change.brigadeId ===
+                                                matchedTask!.brigadeId &&
+                                            change.changeType ===
+                                                required.changeType,
+                                    );
+
+                                for (const change of matchingChanges) {
+                                    changeDayValues.push({
+                                        dayId: calendarDay.id,
+                                        changeId: change.id,
+                                        driverId: driver.id,
+                                        type: required.type,
+                                        source: 'monthly_schedule' as const,
+                                        isModified: false,
+                                    });
+                                }
+                            }
+                        }
+                    } else {
+                        const finalErrorType =
+                            errorType ?? 'task_not_found';
+
+                        if (
+                            item.existingUnrecognizedTaskId !== undefined
+                        ) {
+                            const updatedErrorRows = await tx
+                                .update(unrecognizedTasks)
+                                .set({ errorType: finalErrorType })
+                                .where(
+                                    eq(
+                                        unrecognizedTasks.id,
+                                        item.existingUnrecognizedTaskId,
+                                    ),
+                                )
+                                .returning({ id: unrecognizedTasks.id });
+
+                            updatedErrors += updatedErrorRows.length;
+                        } else {
+                            newUnrecognizedTaskValues.push({
+                                driverDayId,
+                                dayId: calendarDay.id,
+                                task: entry.rawText,
+                                errorType: finalErrorType,
+                                source: 'monthly_schedule' as const,
+                                vehicleId: null,
+                            });
+                        }
+
                     }
                 }
-            }
 
-            // Główny pakiet danych do importu
-            const dataToImport = {
-                driverDays,
-                driverDaysOff,
-                driverReserves,
-                taskDays,
-                unrecognizedTasks,
-                changeDays,
-            };
+                // 9. Zapis zadań. Konflikt oznacza, że takie przypisanie
+                // już istnieje, więc nie tworzymy duplikatu.
+                const insertedTaskDays = taskDayValues.length
+                    ? await tx
+                          .insert(taskDays)
+                          .values(taskDayValues)
+                          .onConflictDoNothing()
+                          .returning({ id: taskDays.id })
+                    : [];
 
-            // Grupowanie tekstu stron PDF
-            const groupedPages = result.pages.map((page) => ({
-                pageNumber: page.pageNumber,
-                rows: groupTextByRows(page),
-            }));
+                const insertedUnrecognizedTasks =
+                    newUnrecognizedTaskValues.length
+                        ? await tx
+                              .insert(unrecognizedTasks)
+                              .values(newUnrecognizedTaskValues)
+                              .returning({ id: unrecognizedTasks.id })
+                        : [];
 
-            return {
+                // Unikalność change_days(day_id, change_id, type)
+                // zabezpiecza przed ponownym dodaniem tych samych zmian.
+                const insertedChangeDays = changeDayValues.length
+                    ? await tx
+                          .insert(changeDays)
+                          .values(changeDayValues)
+                          .onConflictDoNothing()
+                          .returning({ id: changeDays.id })
+                    : [];
+
+                // Liczymy rzeczywiste błędy pozostałe po imporcie,
+                // także te, których tekstu nie udało się dopasować do PDF.
+                const affectedDriverDayIds = [
+                    ...new Set([
+                        ...existingDriverDays.map((day) => day.id),
+                        ...insertedDriverDays.map((day) => day.id),
+                    ]),
+                ];
+
+                const remainingUnrecognizedTasks = affectedDriverDayIds.length
+                    ? await tx
+                          .select({ id: unrecognizedTasks.id })
+                          .from(unrecognizedTasks)
+                          .where(
+                              inArray(
+                                  unrecognizedTasks.driverDayId,
+                                  affectedDriverDayIds,
+                              ),
+                          )
+                    : [];
+
+                // Pełna lista nierozpoznanych zadań kierowcy w tym miesiącu,
+                // już po wykonaniu wszystkich zapisów i napraw.
+                const monthUnrecognizedTasks = await tx
+                    .select({
+                        id: unrecognizedTasks.id,
+                        day: days.day,
+                        task: unrecognizedTasks.task,
+                        errorType: unrecognizedTasks.errorType,
+                        source: unrecognizedTasks.source,
+                        vehicleId: unrecognizedTasks.vehicleId,
+                        driverDayId: unrecognizedTasks.driverDayId,
+                        dayId: unrecognizedTasks.dayId,
+                    })
+                    .from(unrecognizedTasks)
+                    .innerJoin(
+                        driverDays,
+                        eq(unrecognizedTasks.driverDayId, driverDays.id),
+                    )
+                    .innerJoin(days, eq(unrecognizedTasks.dayId, days.id))
+                    .where(
+                        and(
+                            eq(driverDays.userId, driver.id),
+                            eq(days.monthId, calendarMonth.id),
+                        ),
+                    )
+                    .orderBy(asc(days.day), asc(unrecognizedTasks.id));
+
+                return {
+                    importedDays: insertedDriverDays.length,
+                    retriedDays: daysToRetry.length,
+                    skippedDays: daysToSkip.length,
+                    repairedErrors,
+                    updatedErrors,
+                    remainingErrors: remainingUnrecognizedTasks.length,
+                    createdTaskDays: insertedTaskDays.length,
+                    newUnrecognizedTasks: insertedUnrecognizedTasks.length,
+                    createdChangeDays: insertedChangeDays.length,
+                    createdDriverDaysOff: insertedDriverDaysOff.length,
+                    createdDriverReserves: insertedDriverReserves.length,
+                    skippedDayNumbers: daysToSkip,
+                    unrecognizedTasks: monthUnrecognizedTasks,
+                };
+            });
+
+            return reply.send({
                 status: 'ok',
                 filename: file.filename,
-                pageCount: result.pages.length,
-                fullText: result.fullText,
-                dataToImport,
+                driverNumber: parsedSchedule.driverNumber,
+                month,
+                year,
+                result: importResult,
                 parsedSchedule,
-                calendarDays,                
-            };
+            });
         } catch (error) {
             request.log.error(error);
 
             return reply.code(500).send({
-                error: 'Nie udało się odczytać pliku PDF.',
+                error: 'Nie udało się zaimportować grafiku PDF.',
+                details:
+                    error instanceof Error ? error.message : String(error),
             });
         }
     });

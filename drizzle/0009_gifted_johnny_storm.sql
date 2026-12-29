@@ -1,0 +1,1 @@
+ALTER TYPE "public"."unrecognized_task_error" ADD VALUE 'dubled_brigade' BEFORE 'task_not_found';
