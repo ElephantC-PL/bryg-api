@@ -120,16 +120,20 @@ function parseLine(value: string | null): ParsedLine {
     // Zwykła linia:
     // 29.4-b, ZT5.6-a, 22.2-d1, 22.2-d2
     const regularMatch = normalized.match(
-        /^([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9]+)\.(\d+)-([a-z])([1-9]\d*)?$/i
+            /^([A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9]+)\.(\d+)-(a|b|d1|d2)$/i
     );
 
     if (regularMatch) {
-        let shiftType = regularMatch[3].toLowerCase();
+        const shiftCode = regularMatch[3].toLowerCase();
 
-        if (regularMatch[4] === '1') {
+        let shiftType: string;
+
+        if (shiftCode === 'd1') {
             shiftType = 'a';
-        } else if (regularMatch[4] === '2') {
+        } else if (shiftCode === 'd2') {
             shiftType = 'b';
+        } else {
+            shiftType = shiftCode;
         }
 
         return {

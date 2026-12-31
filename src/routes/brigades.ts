@@ -9,21 +9,17 @@ import {
     taskAdditionalLines,
     stopVariants,
     stops,
+    dayTypeEnum,
 } from '../db/schema.js';
 import type { FastifyPluginAsync } from 'fastify';
+
+type DayType = (typeof dayTypeEnum.enumValues)[number];
 
 interface CreateBrigadeBody {
     brigade: {
         number: number;
         lineId: number;
-        dayType:
-            | 'normal'
-            | 'school_break'
-            | 'weekend'
-            | 'holiday'
-            | 'weekend_and_holiday'
-            | 'special'
-            | 'sylwester';
+        dayType: DayType;           
         schedulePdfUrl: string | null;
     };
     tasks: Array<{
@@ -63,6 +59,8 @@ const brigadesRoutes: FastifyPluginAsync = async (app) => {
                     weekend_and_holiday: [],
                     special: [],
                     sylwester: [],
+                    sunday: [],
+                    saturday: [],
                 });
             }
 

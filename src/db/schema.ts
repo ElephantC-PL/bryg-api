@@ -23,6 +23,8 @@ export const dayTypeEnum = pgEnum('day_type', [
   'special',
   'weekend_and_holiday',
   'sylwester',
+  'saturday',
+  'sunday',
 ]);
 
 // Typ zmiany

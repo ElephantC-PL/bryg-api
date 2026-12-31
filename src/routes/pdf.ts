@@ -63,6 +63,41 @@ function normalizeTime(time: string): string {
     return time.slice(0, 5);
 }
 
+function timeToMinutes(time: string): number {
+    const normalized = normalizeTime(time);
+    const [hours, minutes] = normalized.split(':').map(Number);
+
+    return hours * 60 + minutes;
+}
+
+function isTaskTimeMatching(
+    dbStartTime: string,
+    dbEndTime: string,
+    parserStartTime: string,
+    parserEndTime: string,
+    allowTimeDifferences: boolean,
+): boolean {
+    const dbStart = timeToMinutes(dbStartTime);
+    const dbEnd = timeToMinutes(dbEndTime);
+
+    const parserStart = timeToMinutes(parserStartTime);
+    const parserEnd = timeToMinutes(parserEndTime);
+
+    const startDifference = parserStart - dbStart;
+    const endDifference = dbEnd - parserEnd;
+
+    const startMatches =
+        startDifference === 0 ||
+        (allowTimeDifferences && startDifference === 5 || startDifference === 10);
+
+    const endMatches =
+        endDifference === 0 ||
+        (allowTimeDifferences &&
+            (endDifference === 10 || endDifference === 15));
+
+    return startMatches && endMatches;
+}
+
 const pdfRoutes: FastifyPluginAsync = async (app) => {
     app.post('/upload', async (request, reply) => {
         try {
@@ -471,6 +506,24 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                     }
                 }
 
+                const getAllowedBrigadeDayTypes = (
+                    dayType: typeof brigades.$inferSelect.dayType,
+                ): (typeof brigades.$inferSelect.dayType)[] => {
+                    switch (dayType) {
+                        case 'saturday':
+                            return ['saturday', 'weekend', 'weekend_and_holiday'];
+
+                        case 'sunday':
+                            return ['sunday', 'weekend', 'weekend_and_holiday'];
+
+                        case 'holiday':
+                            return ['weekend_and_holiday', 'holiday'];
+
+                        default:
+                            return [dayType];
+                    }
+                };
+
                 // 7. Pobranie linii, brygad, zadań i zmian potrzebnych
                 // do rozpoznania wpisów z nowych dni oraz ponawianych błędów.
                 const lineNames = [
@@ -493,10 +546,10 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                 >();
 
                 for (const item of processItems) {
-                    brigadeDayTypes.add(item.calendarDay.dayType);
-
-                    if (item.calendarDay.dayType === 'holiday') {
-                        brigadeDayTypes.add('weekend_and_holiday');
+                    for (const dayType of getAllowedBrigadeDayTypes(
+                        item.calendarDay.dayType,
+                    )) {
+                        brigadeDayTypes.add(dayType);
                     }
                 }
 
@@ -533,6 +586,18 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                           .where(inArray(brigadeChanges.brigadeId, brigadeIds))
                     : [];
 
+                // Liczba regularnych zadań w każdym dniu.
+                // Ta sama informacja jest używana przy nowym imporcie
+                // i ponownym rozpoznawaniu istniejących unrecognizedTasks.
+                const regularEntriesCountByDay = new Map(
+                    parsedSchedule.days.map((day) => [
+                        day.day,
+                        day.entries.filter(
+                            (entry) => entry.entryType === 'regular',
+                        ).length,
+                    ]),
+                );
+
                 // 8. Rozpoznanie zadań i przygotowanie zapisów.
                 const taskDayValues = [];
                 const newUnrecognizedTaskValues = [];
@@ -560,11 +625,9 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                         if (entry.brigadeNumber === null) {
                             errorType = 'brigade_not_found';
                         } else {
-                            const allowedDayTypes:
-                                (typeof brigades.$inferSelect.dayType)[] =
-                                calendarDay.dayType === 'holiday'
-                                    ? ['holiday', 'weekend_and_holiday']
-                                    : [calendarDay.dayType];
+                            const allowedDayTypes = getAllowedBrigadeDayTypes(
+                                calendarDay.dayType,
+                            );
 
                             const matchingBrigades = dbBrigades.filter(
                                 (brigade) =>
@@ -589,17 +652,28 @@ const pdfRoutes: FastifyPluginAsync = async (app) => {
                                 if (matchingTasks.length === 0) {
                                     errorType = 'task_not_found';
                                 } else {
-                                    matchedTask = matchingTasks.find(
+                                    const regularEntriesCount =
+                                        regularEntriesCountByDay.get(calendarDay.day) ?? 0;
+
+                                    const allowTimeDifferences =
+                                        regularEntriesCount > 1;
+
+                                    const matchingTasksByTime = matchingTasks.filter(
                                         (task) =>
                                             entry.startTime !== null &&
                                             entry.endTime !== null &&
-                                            normalizeTime(task.startTime) ===
-                                                normalizeTime(entry.startTime) &&
-                                            normalizeTime(task.endTime) ===
-                                                normalizeTime(entry.endTime),
+                                            isTaskTimeMatching(
+                                                task.startTime,
+                                                task.endTime,
+                                                entry.startTime,
+                                                entry.endTime,
+                                                allowTimeDifferences,
+                                            ),
                                     );
 
-                                    if (!matchedTask) {
+                                    if (matchingTasksByTime.length === 1) {
+                                        matchedTask = matchingTasksByTime[0];
+                                    } else {
                                         errorType = 'invalid_times';
                                     }
                                 }

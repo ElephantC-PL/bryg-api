@@ -71,6 +71,13 @@
       "when": 1798545090918,
       "tag": "0009_gifted_johnny_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798698056729,
+      "tag": "0010_heavy_mauler",
+      "breakpoints": true
     }
   ]
 }
